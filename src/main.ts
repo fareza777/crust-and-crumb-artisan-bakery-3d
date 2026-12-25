@@ -69,6 +69,9 @@ async function bootstrap(): Promise<void> {
       if (meta) meta.setAttribute('content', theme === 'dark' ? '#181A26' : '#FBF3E4');
       scene?.setTheme(theme);
     },
+    onDecorChanged: (decor) => {
+      scene?.applyWorkshopDecor(decor);
+    },
     onDayProgressChanged: (progress01) => {
       scene?.setDayProgress(progress01);
     },
@@ -102,16 +105,18 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  hud = new HudController(hudRoot, modalRoot, game);
+  hud = new HudController(hudRoot, modalRoot, game, (rid) => scene.getPastryTemplate(rid));
 
-  // Load 3D Blender GLB diorama + 60 pastries + Cycles lightmaps + save state in parallel behind Splash 1!
+  // Load 3D Blender GLB diorama + 80 pastries + 5 raw doughs + Cycles lightmaps + save state in parallel behind Splash 1!
   const preloadPromise = Promise.all([game.init(), scene.loadAssets()]).then(() => {
     scene.syncUpgrades(game.save.upgrades);
     scene.applyBranchSkin(game.getCurrentBranch());
+    scene.applyWorkshopDecor(game.save.decor);
     scene.setTheme(game.save.settings.theme);
     scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, true);
     scene.syncOvenDecks(game.ovenDecks);
     scene.syncShowcase(game.showcase);
+    scene.syncCafeBarState(game.save.activeDrinkId, game.drinkBrewing, Boolean(game.readyDrinkId));
     scene.setVanPresent(game.hasVanOrder());
     hud.renderHud();
   });
@@ -162,6 +167,7 @@ async function bootstrap(): Promise<void> {
     game.update(dt);
     scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, true);
     scene.syncOvenDecks(game.ovenDecks);
+    scene.syncCafeBarState(game.save.activeDrinkId, game.drinkBrewing, Boolean(game.readyDrinkId));
     scene.setRushMode(game.rushSecondsLeft > 0);
     scene.setVanPresent(game.hasVanOrder());
     hud.updateLiveGauges(scene.getOvenDeckScreenPositions());

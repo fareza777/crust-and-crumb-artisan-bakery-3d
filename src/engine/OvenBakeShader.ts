@@ -159,9 +159,10 @@ export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7
         crustCol = mix(crustCol, colGolden, smoothstep(0.50, 0.96, crownHeat));
         crustCol = mix(crustCol, colCharred, smoothstep(1.06, 1.38, crownHeat));
 
-        // Open scored slash / piped swirl reveals inner toasted crumb or recipe accent (pistachio/ganache/glaze)
-        vec3 innerCrumb = mix(mix(vec3(0.97, 0.91, 0.76), uAccentTint, 0.42), vec3(0.88, 0.68, 0.35), smoothstep(0.45, 1.05, uBakeProgress));
-        crustCol = mix(crustCol, innerCrumb, smoothstep(0.18, 0.72, slashMask));
+        // Open scored slash / piped swirl reveals deeper crease shadow on raw dough & toasted crumb/accent while baking!
+        vec3 rawCreaseShadow = mix(vec3(0.76, 0.66, 0.50), uAccentTint, 0.45);
+        vec3 innerCrumb = mix(rawCreaseShadow, vec3(0.90, 0.68, 0.34), smoothstep(0.28, 0.95, uBakeProgress));
+        crustCol = mix(crustCol, innerCrumb, smoothstep(0.14, 0.68, slashMask));
 
         // Artisan flour dusting on crust shoulders
         float flourMask = flourShoulder * smoothstep(0.36, 0.78, grain) * (1.0 - smoothstep(1.08, 1.32, uBakeProgress));
@@ -568,6 +569,70 @@ export function createMarbleFlourTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, size, size);
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Subtle rising translucent oven heat-shimmer shader quad across the glowing brick oven arch */
+export function createOvenHeatShimmerMaterial(): {
+  material: THREE.ShaderMaterial;
+  uniforms: { uTime: { value: number } };
+} {
+  const uniforms = { uTime: { value: 0 } };
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float w1 = sin(vUv.y * 18.0 - uTime * 4.8 + sin(vUv.x * 9.0) * 1.6);
+        float w2 = cos(vUv.y * 26.0 - uTime * 6.5 - vUv.x * 11.0);
+        float ribbon = smoothstep(0.35, 1.0, (w1 * 0.5 + w2 * 0.5) * 0.5 + 0.5);
+        float edgeX = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.75, vUv.x);
+        float edgeY = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.35, vUv.y);
+        float alpha = ribbon * edgeX * edgeY * 0.16;
+        gl_FragColor = vec4(1.0, 0.72, 0.34, alpha);
+      }
+    `,
+  });
+  return { material, uniforms };
+}
+
+/** Creates a crisp scalloped white lace doily + warm marble canvas for showcase pastry trays */
+export function createLaceDoilyTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const cx = 64, cy = 64;
+  ctx.fillStyle = '#FFFBF2';
+  ctx.beginPath();
+  for (let i = 0; i < 24; i++) {
+    const a0 = (i / 24) * Math.PI * 2;
+    const a1 = ((i + 0.5) / 24) * Math.PI * 2;
+    const rOut = 58, rIn = 51;
+    if (i === 0) ctx.moveTo(cx + Math.cos(a0) * rOut, cy + Math.sin(a0) * rOut);
+    else ctx.lineTo(cx + Math.cos(a0) * rOut, cy + Math.sin(a0) * rOut);
+    ctx.lineTo(cx + Math.cos(a1) * rIn, cy + Math.sin(a1) * rIn);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(205, 175, 130, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }

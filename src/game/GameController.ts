@@ -1,10 +1,15 @@
 import { RECIPES, RECIPE_MAP } from '../data/recipes';
 import { ACHIEVEMENTS, BRANCHES, DAILY_REWARDS, STATION_UPGRADES } from '../data/progression';
+import { CAFE_DRINK_MAP, DECOR_ITEMS } from '../data/v2Content';
 import type {
   AchievementDef,
   BranchDef,
+  DecorSelection,
+  LanguageCode,
   OrderTicket,
   OvenDeckState,
+  OvenTempMode,
+  ProofingSlotState,
   SaveStateV1,
   ShowcaseItem,
   StationUpgradeId,
@@ -56,7 +61,15 @@ export interface GameUiCallbacks {
   onOrderDispatched: (recipeId: string, isVan: boolean, vanDeparting: boolean) => void;
   onBranchChanged: (branch: BranchDef) => void;
   onThemeChanged: (theme: ThemeMode) => void;
+  onDecorChanged: (decor: DecorSelection) => void;
   onDayProgressChanged: (progress01: number) => void;
+}
+
+export function getIdealOvenTempForRecipe(recipeId: string): OvenTempMode {
+  const tier = RECIPE_MAP[recipeId]?.tier ?? 1;
+  // Rustic Breads (1), Viennoiserie (2), Master Artisan (6), Autumn Bakes (8) -> 240°C Crisp Hearth
+  // Honey & Date (3), Tarts (4), Layered Cakes (5), Heritage & Eid (7) -> 180°C Gentle Patisserie
+  return tier === 3 || tier === 4 || tier === 5 || tier === 7 ? 'gentle_180' : 'crisp_240';
 }
 
 export function getCraftGestureForRecipe(recipeId: string): CraftGestureInfo {
@@ -122,8 +135,14 @@ export class GameController {
   public doughShapeProgress = 0; // 0..1 on marble slab
   public doughPrecisionBonus = false;
   public ovenDecks: OvenDeckState[] = [];
+  public proofingSlots: ProofingSlotState[] = [];
   public showcase: ShowcaseItem[] = [];
   public orders: OrderTicket[] = [];
+
+  // Halal Cafe Pairing Bar live state
+  public drinkBrewing = false;
+  public drinkBrewProgress = 0;
+  public readyDrinkId: string | null = null;
 
   // Morning Sun Rush Combo & Pairing Loop
   public comboCount = 0;
@@ -133,6 +152,7 @@ export class GameController {
 
   private orderSpawnTimer = 0;
   private autoBoxTimer = 0;
+  private autoPeelTimer = 0;
   private saveDebounce = 0;
   private calloutSeq = 1;
   private lastSquishSfx = 0;
@@ -151,7 +171,12 @@ export class GameController {
         sweetStart: 0.84,
         sweetEnd: 1.08,
         steamed: false,
+        proofed: false,
+        idealTempMatch: true,
       });
+    }
+    for (let i = 0; i < 2; i++) {
+      this.proofingSlots.push({ slotIndex: i, recipeId: null, progress: 0, ready: false });
     }
   }
 
@@ -170,6 +195,7 @@ export class GameController {
     asmrAudio.setAmbientEnabled(this.save.settings.ambientEnabled);
     this.cb.onThemeChanged(this.save.settings.theme);
     this.cb.onBranchChanged(this.getCurrentBranch());
+    this.cb.onDecorChanged(this.save.decor);
     this.cb.onDayProgressChanged(this.getDayWaveInfo().progress01);
 
     await adMobService.init(this.save.removeAdsPurchased);
@@ -326,38 +352,163 @@ export class GameController {
     return -1;
   }
 
-  public slideDoughIntoOven(): boolean {
-    if (this.doughShapeProgress < 0.35) {
+  public slideDoughIntoOven(fromProofSlotIndex = -1): boolean {
+    let recipeId = this.save.activeRecipeId;
+    let isProofed = false;
+    let scoreQ = this.doughPrecisionBonus ? 1.0 : Math.min(0.95, Math.max(0.6, this.doughShapeProgress));
+
+    if (fromProofSlotIndex >= 0) {
+      const slot = this.proofingSlots[fromProofSlotIndex];
+      if (!slot || !slot.recipeId || !slot.ready) return false;
+      recipeId = slot.recipeId;
+      isProofed = true;
+      scoreQ = 1.0;
+    } else if (this.doughShapeProgress < 0.35) {
       this.onDoughDrag(0.38);
       return false;
     }
+
     const deckIdx = this.findFirstEmptyDeck();
     if (deckIdx === -1) {
       this.emitCallout('ALL DECKS FULL', 'Pull a baking loaf first!', 'warn', 'oven');
       return false;
     }
 
-    const recipe = RECIPE_MAP[this.save.activeRecipeId] || RECIPES[0];
+    const recipe = RECIPE_MAP[recipeId] || RECIPES[0];
     const heatSpeed = 1 + this.save.upgrades.stone_oven * 0.09;
-    const prooferWiden = this.save.upgrades.proofing_cabinet * 0.025;
+    const idealMatch = getIdealOvenTempForRecipe(recipe.id) === this.save.ovenTempMode;
+    const prooferWiden = this.save.upgrades.proofing_cabinet * 0.025 + (idealMatch ? 0.04 : 0);
 
     const deck = this.ovenDecks[deckIdx];
     deck.recipeId = recipe.id;
     deck.progress = 0.0;
-    deck.scoreQuality = this.doughPrecisionBonus ? 1.0 : Math.min(0.95, Math.max(0.6, this.doughShapeProgress));
+    deck.scoreQuality = scoreQ;
     deck.bakeDuration = Math.max(2.4, recipe.bakeSeconds / heatSpeed);
-    deck.sweetStart = Math.max(0.70, 0.84 - prooferWiden);
-    deck.sweetEnd = Math.min(1.20, 1.08 + prooferWiden);
+    deck.sweetStart = Math.max(0.68, 0.84 - prooferWiden);
+    deck.sweetEnd = Math.min(1.24, 1.08 + prooferWiden);
     deck.state = 'baking';
     deck.steamed = false;
+    deck.proofed = isProofed;
+    deck.idealTempMatch = idealMatch;
 
-    this.doughShapeProgress = 0;
-    this.doughPrecisionBonus = false;
+    if (fromProofSlotIndex >= 0) {
+      const slot = this.proofingSlots[fromProofSlotIndex];
+      slot.recipeId = null;
+      slot.progress = 0;
+      slot.ready = false;
+      this.emitCallout('PROOFED LOAF!', '+40% Oven Spring · +30% Value', 'perfect', 'oven');
+    } else {
+      this.doughShapeProgress = 0;
+      this.doughPrecisionBonus = false;
+    }
+
     asmrAudio.playPeelSlide();
     triggerHaptic(this.save.settings.hapticsEnabled, 'medium');
     this.cb.onPeelAction('push');
     this.cb.onStateChanged();
     return true;
+  }
+
+  /** Interactive Warm Proofing Cabinet: Stash shaped dough to ferment for +30% value & +40% oven spring! */
+  public stashDoughInProofer(): boolean {
+    const emptySlot = this.proofingSlots.find((s) => !s.recipeId);
+    if (!emptySlot) {
+      const readySlot = this.proofingSlots.find((s) => s.ready);
+      if (readySlot) return this.slideDoughIntoOven(readySlot.slotIndex);
+      this.emitCallout('PROOFER FULL', 'Wait for golden proof aura!', 'warn', 'counter');
+      return false;
+    }
+    if (this.doughShapeProgress < 0.30) {
+      this.onDoughDrag(0.5);
+    }
+    emptySlot.recipeId = this.save.activeRecipeId;
+    emptySlot.progress = 0;
+    emptySlot.ready = false;
+    this.doughShapeProgress = 0;
+    this.doughPrecisionBonus = false;
+    asmrAudio.playDoughSquish();
+    triggerHaptic(this.save.settings.hapticsEnabled, 'light');
+    this.emitCallout('PROOFING...', '4s Warm Fermentation (+30%)', 'gold', 'counter');
+    this.cb.onStateChanged();
+    return true;
+  }
+
+  /** Interactive 2-Mode Oven Temperature Brass Toggle (240°C Crisp Hearth vs 180°C Gentle Patisserie) */
+  public toggleOvenTempMode(): void {
+    this.save.ovenTempMode = this.save.ovenTempMode === 'crisp_240' ? 'gentle_180' : 'crisp_240';
+    asmrAudio.playUiWoodTap();
+    triggerHaptic(this.save.settings.hapticsEnabled, 'light');
+    const isIdeal = getIdealOvenTempForRecipe(this.save.activeRecipeId) === this.save.ovenTempMode;
+    this.emitCallout(
+      this.save.ovenTempMode === 'crisp_240' ? '240°C CRISP HEARTH' : '180°C GENTLE PATISSERIE',
+      isIdeal ? 'Ideal Match for Active Recipe (+20%!)' : 'Switch anytime per tier',
+      isIdeal ? 'perfect' : 'gold',
+      'oven'
+    );
+    this.requestSave();
+    this.cb.onStateChanged();
+  }
+
+  /** Halal Artisan Coffee & Tea Pairing Bar (12 Non-Alcoholic Drinks · +50% Cafe Pairing Bonus!) */
+  public brewActiveDrink(): boolean {
+    if (this.drinkBrewing || this.readyDrinkId) return false;
+    this.drinkBrewing = true;
+    this.drinkBrewProgress = 0;
+    asmrAudio.playSteamHiss();
+    triggerHaptic(this.save.settings.hapticsEnabled, 'light');
+    this.cb.onStateChanged();
+    return true;
+  }
+
+  public selectOrUnlockDrink(drinkId: string): { ok: boolean; msg: string } {
+    const def = CAFE_DRINK_MAP[drinkId];
+    if (!def) return { ok: false, msg: 'Drink not found.' };
+    if (this.save.unlockedDrinks.includes(drinkId)) {
+      this.save.activeDrinkId = drinkId;
+      asmrAudio.playUiWoodTap();
+      this.requestSave(true);
+      this.cb.onStateChanged();
+      return { ok: true, msg: `Selected ${def.name}!` };
+    }
+    if (this.save.coins < def.unlockCost) {
+      return { ok: false, msg: `Need ${formatCoins(def.unlockCost)} coins.` };
+    }
+    this.save.coins -= def.unlockCost;
+    this.save.unlockedDrinks.push(drinkId);
+    this.save.activeDrinkId = drinkId;
+    asmrAudio.playOvenBell();
+    asmrAudio.playCashDrawer();
+    this.emitCallout('NEW HALAL DRINK!', def.name, 'perfect', 'top');
+    this.requestSave(true);
+    this.cb.onStateChanged();
+    return { ok: true, msg: `Unlocked ${def.name}!` };
+  }
+
+  /** Workshop Interior Decor Customizer (100% Star-Unlocked, Zero Gacha!) */
+  public selectOrUnlockDecor(decorId: string): { ok: boolean; msg: string } {
+    const def = DECOR_ITEMS.find((d) => d.id === decorId);
+    if (!def) return { ok: false, msg: 'Decor not found.' };
+    const owned = this.save.unlockedDecor.includes(decorId);
+    if (!owned) {
+      if (this.save.stars < def.starCost) {
+        return { ok: false, msg: `Need ${def.starCost} Mastery Stars.` };
+      }
+      this.save.stars -= def.starCost;
+      this.save.unlockedDecor.push(decorId);
+    }
+    this.save.decor[def.category] = decorId;
+    asmrAudio.playOvenBell();
+    this.cb.onDecorChanged(this.save.decor);
+    this.requestSave(true);
+    this.cb.onStateChanged();
+    return { ok: true, msg: `Applied ${def.name}!` };
+  }
+
+  public setLanguage(lang: LanguageCode): void {
+    this.save.settings.language = lang;
+    asmrAudio.playUiWoodTap();
+    this.requestSave(true);
+    this.cb.onStateChanged();
   }
 
   /** Interactive Artisan Steam Vent Lever — trigger at 32%..74% bake for +20% Blistered Crust Bonus! */
@@ -443,6 +594,8 @@ export class GameController {
 
     const isPerfect = target.progress >= target.sweetStart && target.progress <= target.sweetEnd;
     const wasSteamed = target.steamed;
+    const wasProofed = target.proofed;
+    const wasIdealTemp = target.idealTempMatch;
     const hadPrecision = target.scoreQuality >= 0.99;
     const isGlazed = this.save.upgrades.glaze_sprayer >= 1;
 
@@ -451,6 +604,8 @@ export class GameController {
     const prooferPerfectMult = isPerfect ? 1.85 + this.save.upgrades.proofing_cabinet * 0.06 : 1.0;
     const glazeMult = isGlazed ? 1 + this.save.upgrades.glaze_sprayer * 0.18 : 1.0;
     const steamMult = wasSteamed ? 1.20 : 1.0;
+    const proofMult = wasProofed ? 1.30 : 1.0;
+    const tempMult = wasIdealTemp ? 1.20 : 1.0;
     const precisionMult = hadPrecision ? 1.25 : 1.0;
 
     // 3★ Mastery Signature Shimmer & 5★ Master Artisan (+25% permanent franchise bonus!)
@@ -465,6 +620,8 @@ export class GameController {
         prooferPerfectMult *
         glazeMult *
         steamMult *
+        proofMult *
+        tempMult *
         precisionMult *
         masteryMult *
         rushMult
@@ -475,6 +632,7 @@ export class GameController {
     target.recipeId = null;
     target.progress = 0;
     target.steamed = false;
+    target.proofed = false;
 
     this.showcase.push({
       uid: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -499,6 +657,8 @@ export class GameController {
       if (this.comboCount > this.save.stats.maxCombo) {
         this.save.stats.maxCombo = this.comboCount;
       }
+      const bRec = this.ensureBranchRecord(this.save.currentBranchIndex);
+      if (this.comboCount > bRec.bestCombo) bRec.bestCombo = this.comboCount;
       this.rushMeter = Math.min(100, this.rushMeter + 26);
       if (this.rushMeter >= 100 && this.rushSecondsLeft <= 0) {
         this.activateMorningSunRush(16);
@@ -583,16 +743,24 @@ export class GameController {
     const item = this.showcase.splice(itemIdx, 1)[0];
     order.delivered += 1;
 
-    // Multi-Tier Pairing Bonus (+35% when serving a different recipe tier back-to-back!)
+    // Multi-Tier Pairing Bonus (+35%), Halal Cafe Drink Pairing (+50%), & 3-in-1 Hamper Bonus (2.5x)!
     const servedTier = RECIPE_MAP[item.recipeId]?.tier ?? 1;
     const isPairingBonus = this.lastServedTier > 0 && this.lastServedTier !== servedTier;
     this.lastServedTier = servedTier;
+
+    const cafePaired = Boolean(this.readyDrinkId);
+    const pairedDrinkName = this.readyDrinkId ? CAFE_DRINK_MAP[this.readyDrinkId]?.name : '';
+    if (cafePaired) {
+      this.readyDrinkId = null;
+    }
 
     const showcaseTipMult = 1 + this.save.upgrades.glass_showcase * 0.05;
     const vanBonusMult = order.isVanOrder ? 1.35 + this.save.upgrades.drive_thru_van * 0.25 : 1.0;
     const matchMult = exactMatch ? 1.2 : 0.85;
     const pairMult = isPairingBonus ? 1.35 : 1.0;
-    let earned = Math.round(item.value * showcaseTipMult * vanBonusMult * matchMult * pairMult);
+    const cafeMult = cafePaired ? 1.50 : 1.0;
+    const hamperMult = order.isHamper ? 2.50 : 1.0;
+    let earned = Math.round(item.value * showcaseTipMult * vanBonusMult * matchMult * pairMult * cafeMult);
 
     asmrAudio.playPaperWrap();
     asmrAudio.playBoxSnap();
@@ -600,7 +768,7 @@ export class GameController {
 
     const orderCompleted = order.delivered >= order.quantity;
     if (orderCompleted) {
-      earned += order.rewardBonus;
+      earned += Math.round(order.rewardBonus * hamperMult);
       this.orders = this.orders.filter((o) => o.id !== order!.id);
       this.save.stats.ordersServed += 1;
       this.save.stats.dayOrdersServed += 1;
@@ -608,24 +776,24 @@ export class GameController {
         this.rushMeter = Math.min(100, this.rushMeter + 12);
       }
       asmrAudio.playCashDrawer();
-      this.cb.onOrderDispatched(item.recipeId, order.isVanOrder, order.isVanOrder);
+      this.cb.onOrderDispatched(item.recipeId, order.isVanOrder || Boolean(order.isHamper), order.isVanOrder || Boolean(order.isHamper));
       this.cb.onDayProgressChanged(this.getDayWaveInfo().progress01);
-      this.emitCallout(
-        `+${formatCoins(earned)}`,
-        isPairingBonus
-          ? 'Artisan Pairing +35%!'
-          : order.isVanOrder
-            ? 'Express Van Dispatched!'
-            : 'Order Box Ribbon-Wrapped!',
-        isPairingBonus ? 'perfect' : 'coin',
-        'showcase'
-      );
+      const subLabel = order.isHamper
+        ? 'VIP 3-in-1 Hamper (2.5x!)'
+        : cafePaired
+          ? `Café Pairing +50% · ${pairedDrinkName}`
+          : isPairingBonus
+            ? 'Artisan Pairing +35%!'
+            : order.isVanOrder
+              ? 'Express Van Dispatched!'
+              : 'Order Box Ribbon-Wrapped!';
+      this.emitCallout(`+${formatCoins(earned)}`, subLabel, cafePaired || order.isHamper || isPairingBonus ? 'perfect' : 'coin', 'showcase');
       this.checkDayEnd();
     } else {
       this.cb.onOrderDispatched(item.recipeId, order.isVanOrder, false);
       this.emitCallout(
         `+${formatCoins(earned)}`,
-        `${order.delivered}/${order.quantity} Boxed for ${order.label}`,
+        `${order.delivered}/${order.quantity} ${order.isHamper ? 'Hamper Packed' : `Boxed for ${order.label}`}`,
         'gold',
         'showcase'
       );
@@ -638,8 +806,21 @@ export class GameController {
     return true;
   }
 
+  private ensureBranchRecord(branchIdx: number) {
+    if (!this.save.branchRecords[branchIdx]) {
+      this.save.branchRecords[branchIdx] = { bestDayCoins: 0, bestCombo: 0, daysCleared: 0 };
+    }
+    return this.save.branchRecords[branchIdx];
+  }
+
   private checkDayEnd(): void {
     if (this.save.stats.dayOrdersServed >= this.ordersPerDay) {
+      const bRec = this.ensureBranchRecord(this.save.currentBranchIndex);
+      if (this.save.stats.dayCoinsEarned > bRec.bestDayCoins) {
+        bRec.bestDayCoins = this.save.stats.dayCoinsEarned;
+      }
+      bRec.daysCleared += 1;
+
       const report: DaySummaryReport = {
         dayNumber: this.save.stats.dayNumber,
         ordersServed: this.save.stats.dayOrdersServed,
@@ -695,6 +876,53 @@ export class GameController {
       if (this.rushSecondsLeft === 0) dirty = true;
     }
 
+    // Warm Proofing Cabinet fermentation tick (4.0s to golden proofed!)
+    for (const slot of this.proofingSlots) {
+      if (slot.recipeId && !slot.ready) {
+        slot.progress = Math.min(1, slot.progress + dt / 4.0);
+        if (slot.progress >= 1) {
+          slot.ready = true;
+          asmrAudio.playOvenBell();
+          dirty = true;
+        }
+      }
+    }
+
+    // Halal Cafe Pairing Bar brewing tick
+    if (this.drinkBrewing) {
+      const dDef = CAFE_DRINK_MAP[this.save.activeDrinkId];
+      const brewSec = dDef ? dDef.brewSeconds : 2.2;
+      this.drinkBrewProgress = Math.min(1, this.drinkBrewProgress + dt / brewSec);
+      if (this.drinkBrewProgress >= 1) {
+        this.drinkBrewing = false;
+        this.readyDrinkId = this.save.activeDrinkId;
+        asmrAudio.playOvenBell();
+        this.emitCallout('DRINK READY!', `${dDef?.name || 'Artisan Drink'} · Next Order +50%`, 'perfect', 'showcase');
+        dirty = true;
+      }
+    }
+
+    // Clockwork Brass Dough Press pure mechanical auto-shaping
+    if (this.save.upgrades.clockwork_press >= 1 && this.doughShapeProgress < 1.0) {
+      this.doughShapeProgress = Math.min(1.0, this.doughShapeProgress + dt * this.save.upgrades.clockwork_press * 0.16);
+    }
+
+    // Mechanical Peel Rail Loader auto-slides proofed or shaped dough into open oven deck!
+    if (this.save.upgrades.peel_rail >= 1 && this.findFirstEmptyDeck() !== -1) {
+      this.autoPeelTimer += dt;
+      const interval = Math.max(1.2, 4.2 - this.save.upgrades.peel_rail * 0.6);
+      if (this.autoPeelTimer >= interval) {
+        const readyProof = this.proofingSlots.find((s) => s.ready);
+        if (readyProof) {
+          this.autoPeelTimer = 0;
+          this.slideDoughIntoOven(readyProof.slotIndex);
+        } else if (this.doughShapeProgress >= 0.98) {
+          this.autoPeelTimer = 0;
+          this.slideDoughIntoOven();
+        }
+      }
+    }
+
     if (this.save.upgrades.boxing_chute >= 1 && this.showcase.length > 0 && this.orders.length > 0) {
       this.autoBoxTimer += dt;
       const interval = Math.max(2.2, 7.5 - this.save.upgrades.boxing_chute * 0.9);
@@ -728,14 +956,16 @@ export class GameController {
   }
 
   private spawnOrderTicket(isVan: boolean): void {
-    // Draw from Today's 3-Slot Curated Showcase Menu!
     const pool =
       this.save.featuredMenuIds.length > 0 ? this.save.featuredMenuIds : [this.save.activeRecipeId];
     const recipeId = pool[Math.floor(Math.random() * pool.length)] || 'country_sourdough';
     const recipe = RECIPE_MAP[recipeId] || RECIPES[0];
-    const quantity = isVan ? 2 + Math.min(2, Math.floor(this.save.upgrades.drive_thru_van / 3)) : 1;
+
+    // VIP 3-in-1 Artisan Assortment Hamper on Van / Golden Hour when >= 2 recipes unlocked!
+    const isHamper = isVan && this.save.unlockedRecipes.length >= 2 && !this.orders.some((o) => o.isHamper);
+    const quantity = isHamper ? 3 : isVan ? 2 + Math.min(2, Math.floor(this.save.upgrades.drive_thru_van / 3)) : 1;
     const branchMult = this.getCurrentBranch().prestigeMultiplier;
-    const rewardBonus = Math.round(recipe.basePrice * quantity * (isVan ? 0.65 : 0.25) * branchMult);
+    const rewardBonus = Math.round(recipe.basePrice * quantity * (isHamper ? 0.95 : isVan ? 0.65 : 0.25) * branchMult);
     const durationMs = isVan ? 95_000 : 75_000;
 
     this.orders.push({
@@ -744,10 +974,13 @@ export class GameController {
       quantity,
       delivered: 0,
       isVanOrder: isVan,
+      isHamper,
+      hamperRecipes: isHamper ? pool.slice(0, 3) : undefined,
+      wantsDrinkId: this.save.activeDrinkId,
       rewardBonus,
       expiresAt: Date.now() + durationMs,
       durationMs,
-      label: isVan ? 'Express Delivery Van' : 'Order Tray',
+      label: isHamper ? '3-in-1 VIP Hamper' : isVan ? 'Express Delivery Van' : 'Order Tray',
     });
   }
 

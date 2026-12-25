@@ -1,6 +1,8 @@
 export type ThemeMode = 'light' | 'dark';
+export type LanguageCode = 'en' | 'id';
+export type OvenTempMode = 'crisp_240' | 'gentle_180';
 
-export type RecipeTier = 1 | 2 | 3 | 4 | 5 | 6;
+export type RecipeTier = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 
 export interface RecipeDef {
   id: string;
@@ -23,7 +25,9 @@ export type StationUpgradeId =
   | 'glaze_sprayer'
   | 'glass_showcase'
   | 'boxing_chute'
-  | 'drive_thru_van';
+  | 'drive_thru_van'
+  | 'clockwork_press'
+  | 'peel_rail';
 
 export interface StationUpgradeDef {
   id: StationUpgradeId;
@@ -107,6 +111,28 @@ export interface OvenDeckState {
   sweetStart: number;
   sweetEnd: number;
   steamed: boolean; // True when player triggered the Artisan Steam Vent Lever (+20% crisp crust bonus!)
+  proofed: boolean; // True when pre-proofed inside the Warm Proofing Cabinet (+40% rise, +30% value!)
+  idealTempMatch: boolean; // True when Oven Temp Mode matched the recipe's ideal temperature (+20%!)
+}
+
+export interface ProofingSlotState {
+  slotIndex: number;
+  recipeId: string | null;
+  progress: number; // 0..1 (~4s to reach golden proofed!)
+  ready: boolean;
+}
+
+export interface DecorSelection {
+  metalware: string;
+  floor: string;
+  counter: string;
+  awning: string;
+}
+
+export interface BranchRecord {
+  bestDayCoins: number;
+  bestCombo: number;
+  daysCleared: number;
 }
 
 export interface ShowcaseItem {
@@ -125,6 +151,9 @@ export interface OrderTicket {
   quantity: number;
   delivered: number;
   isVanOrder: boolean;
+  isHamper?: boolean; // 3-in-1 Artisan Assortment Hamper (2.5x bonus!)
+  hamperRecipes?: string[];
+  wantsDrinkId?: string; // Optional Cafe Bar drink pairing (+50% bonus!)
   rewardBonus: number;
   expiresAt: number;
   durationMs: number;
@@ -138,6 +167,7 @@ export interface RecipeMastery {
 
 export interface GameSettings {
   theme: ThemeMode;
+  language: LanguageCode;
   sfxEnabled: boolean;
   ambientEnabled: boolean;
   hapticsEnabled: boolean;
@@ -163,6 +193,12 @@ export interface SaveStateV1 {
   stars: number;
   activeRecipeId: string;
   featuredMenuIds: string[]; // Up to 3 curated active recipes for Today's Showcase Menu!
+  ovenTempMode: OvenTempMode;
+  unlockedDrinks: string[];
+  activeDrinkId: string;
+  unlockedDecor: string[];
+  decor: DecorSelection;
+  branchRecords: Record<number, BranchRecord>;
   currentBranchIndex: number;
   unlockedBranches: number[];
   unlockedRecipes: string[];

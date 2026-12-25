@@ -1,13 +1,18 @@
 import { RECIPES, RECIPE_MAP, TIER_NAMES } from '../data/recipes';
 import { ACHIEVEMENTS, BRANCHES, DAILY_REWARDS, STATION_UPGRADES } from '../data/progression';
+import { CAFE_DRINKS, CAFE_DRINK_MAP, DECOR_ITEMS, POSTCARDS, type DecorCategory } from '../data/v2Content';
+import { t } from '../data/i18n';
 import {
   formatCoins,
   getCraftGestureForRecipe,
+  getIdealOvenTempForRecipe,
   type DaySummaryReport,
   type FloatingCallout,
   type GameController,
   type OfflineEarningsReport,
 } from '../game/GameController';
+import { PastryTurntable } from '../engine/PastryTurntable';
+import type * as THREE from 'three';
 import type { RecipeTier } from '../game/types';
 import { asmrAudio } from '../audio/asmrAudio';
 import { adMobService } from '../services/admob';
@@ -25,6 +30,10 @@ type ModalKind =
   | 'upgrades'
   | 'branches'
   | 'contracts'
+  | 'cafe'
+  | 'decor'
+  | 'scrapbook'
+  | 'turntable'
   | 'shop'
   | 'daily'
   | 'achievements'
@@ -41,9 +50,14 @@ export class HudController {
   private calloutLayer: HTMLElement;
   private deckRingsLayer: HTMLElement;
   private game: GameController;
+  private getPastryTemplateFn: (recipeId: string) => THREE.Object3D | null;
 
   private activeModal: ModalKind = null;
   private recipeTierTab: RecipeTier = 1;
+  private decorTab: DecorCategory = 'metalware';
+  private scrapbookTab: 'postcards' | 'records' = 'postcards';
+  private inspectRecipeId: string = 'country_sourdough';
+  private activeTurntable: PastryTurntable | null = null;
   private onboardingStep = 0;
   private pendingOffline: OfflineEarningsReport | null = null;
   private pendingDaySummary: DaySummaryReport | null = null;
@@ -57,10 +71,16 @@ export class HudController {
   private shapeFillEl: HTMLElement | null = null;
   private rushMiniFillEl: HTMLElement | null = null;
 
-  constructor(hudRoot: HTMLElement, modalRoot: HTMLElement, game: GameController) {
+  constructor(
+    hudRoot: HTMLElement,
+    modalRoot: HTMLElement,
+    game: GameController,
+    getPastryTemplateFn: (recipeId: string) => THREE.Object3D | null
+  ) {
     this.hudRoot = hudRoot;
     this.modalRoot = modalRoot;
     this.game = game;
+    this.getPastryTemplateFn = getPastryTemplateFn;
 
     this.calloutLayer = document.createElement('div');
     this.calloutLayer.className = 'callout-layer';
@@ -95,6 +115,10 @@ export class HudController {
 
   public closeModal(): void {
     asmrAudio.playUiWoodTap();
+    if (this.activeTurntable) {
+      this.activeTurntable.dispose();
+      this.activeTurntable = null;
+    }
     this.activeModal = null;
     this.renderModal();
   }
@@ -215,16 +239,36 @@ export class HudController {
     const s = this.game.save;
     if (!s) return;
 
+    const lang = s.settings.language || 'en';
     const branch = this.game.getCurrentBranch();
     const wave = this.game.getDayWaveInfo();
     const activeRecipe = RECIPE_MAP[s.activeRecipeId] || RECIPES[0];
+    const activeDrink = CAFE_DRINK_MAP[s.activeDrinkId] || CAFE_DRINKS[0];
     const gesture = getCraftGestureForRecipe(activeRecipe.id);
+    const idealTemp = getIdealOvenTempForRecipe(activeRecipe.id);
+    const tempMatched = s.ovenTempMode === idealTemp;
     const dailyReady = this.game.canClaimDailyReward();
     const achUnclaimed = this.game.getUnclaimedAchievementCount();
     const readyContracts = s.contracts.filter((c) => c.completed && !c.claimed).length;
     const activeDecks = this.game.getActiveDeckCount();
     const busyCount = this.game.ovenDecks.slice(0, activeDecks).filter((d) => d.state !== 'empty').length;
     const steamReady = this.game.canTriggerSteamVent();
+
+    // Proofing Cabinet status pill
+    const readyProof = this.game.proofingSlots.find((p) => p.ready);
+    const activeProof = this.game.proofingSlots.find((p) => p.recipeId && !p.ready);
+    const proofLabel = readyProof
+      ? t(lang, 'loadProofed')
+      : activeProof
+        ? `${t(lang, 'proofing')} ${Math.round(activeProof.progress * 100)}%`
+        : t(lang, 'proofDough');
+
+    // Halal Cafe Pairing Bar pill status
+    const cafeLabel = this.game.readyDrinkId
+      ? t(lang, 'drinkReady')
+      : this.game.drinkBrewing
+        ? `${Math.round(this.game.drinkBrewProgress * 100)}%...`
+        : t(lang, 'brewDrink');
 
     // Smart primary action button on foreground bar using Tier-Specific Craft Verb!
     let ctaLabel = gesture.ctaIdle;
@@ -265,7 +309,7 @@ export class HudController {
         const exactMatch = this.game.showcase.some((it) => it.recipeId === o.recipeId);
         return `
           <button class="order-ticket ${o.isVanOrder ? 'van-ticket' : ''} ${canServe && exactMatch ? 'ready-pulse' : ''} ${!canServe ? 'disabled-ticket' : ''}" data-order-id="${o.id}">
-            <span class="order-ticket-tag">${o.isVanOrder ? 'EXPRESS VAN' : 'ORDER TRAY'}</span>
+            <span class="order-ticket-tag">${o.isHamper ? '3-IN-1 HAMPER' : o.isVanOrder ? 'EXPRESS VAN' : 'ORDER TRAY'}</span>
             <img class="order-pastry-img" src="./assets/icons/pastries/${r.id}.png" alt="${r.name}" />
             <span class="order-ticket-qty">${o.delivered}/${o.quantity} · +${formatCoins(o.rewardBonus)}</span>
             <span class="order-ticket-cta">${canServe ? 'Wrap Box' : 'Bake'}</span>
@@ -337,19 +381,22 @@ export class HudController {
         <div class="hud-quick-row">
           <div class="orders-top-rail">${ordersHtml}</div>
           <div class="quick-stamps">
-            <button class="stamp-btn" data-open="daily" title="Daily Rewards">
+            <button class="stamp-btn" data-open="daily" title="${t(lang, 'dailyRewards')}">
               <img src="./assets/icons/ui/daily_gift.png" alt="Daily Rewards" />
               ${dailyReady ? `<span class="stamp-badge">!</span>` : ''}
             </button>
-            <button class="stamp-btn" data-open="achievements" title="Achievements">
-              <img src="./assets/icons/ui/achievements.png" alt="Achievements" />
-              ${achUnclaimed > 0 ? `<span class="stamp-badge">${achUnclaimed}</span>` : ''}
+            <button class="stamp-btn" data-open="scrapbook" title="${t(lang, 'scrapbook')}">
+              <img src="./assets/icons/ui/scrapbook.png" alt="Scrapbook" />
             </button>
-            <button class="stamp-btn" data-action="toggle-theme" title="Toggle Light / Dark Bakery Theme">
+            <button class="stamp-btn" data-open="decor" title="${t(lang, 'decor')}">
+              <img src="./assets/icons/ui/decor_palette.png" alt="Decor" />
+            </button>
+            <button class="stamp-btn" data-action="toggle-theme" title="${t(lang, 'themeLabel')}">
               <img src="./assets/icons/ui/theme_toggle.png" alt="Theme" />
             </button>
-            <button class="stamp-btn" data-open="settings" title="Settings">
+            <button class="stamp-btn" data-open="settings" title="${t(lang, 'settings')}">
               <img src="./assets/icons/ui/settings.png" alt="Settings" />
+              ${achUnclaimed > 0 ? `<span class="stamp-badge">${achUnclaimed}</span>` : ''}
             </button>
           </div>
         </div>
@@ -357,13 +404,32 @@ export class HudController {
       </div>
 
       <div class="hud-mid-stage">
+        <div class="left-station-rail">
+          <button class="side-craft-pill ${readyProof ? 'is-ready' : ''}" data-action="proof-dough" title="Warm Proofing Cabinet">
+            <img src="./assets/icons/ui/recipes.png" alt="Proofer" />
+            <span>${proofLabel}</span>
+          </button>
+          <button class="side-craft-pill ${this.game.readyDrinkId ? 'is-ready' : ''}" data-action="brew-drink" title="Halal Café Pairing Bar (+50%)">
+            <img src="./assets/icons/drinks/${activeDrink.id}.png" alt="${activeDrink.name}" />
+            <span>${cafeLabel}</span>
+          </button>
+          <button class="side-craft-pill" data-open="cafe" title="${t(lang, 'cafe')}">
+            <img src="./assets/icons/ui/cafe_bar.png" alt="Cafe Menu" />
+            <span>12 ${t(lang, 'cafe')}</span>
+          </button>
+        </div>
+
         <div class="oven-dial-column">
           <button class="oven-dial-widget" id="hud-oven-dial" data-action="pull-oven" title="Tap in Golden-Crust Sweet Spot">
             <img class="oven-dial-needle" id="hud-oven-needle" src="./assets/ui/oven_timer_needle.png" alt="Oven Timer Needle" />
-            <span class="oven-dial-status" id="hud-oven-status">OVEN READY</span>
+            <span class="oven-dial-status" id="hud-oven-status">${t(lang, 'ovenReady')}</span>
           </button>
           <div class="oven-decks-strip">${deckChipsHtml}</div>
-          ${steamReady ? `<button class="steam-lever-btn" id="hud-steam-lever" data-action="steam-vent">STEAM CRUST +20%</button>` : ''}
+          <button class="side-craft-pill ${tempMatched ? 'is-ideal' : ''}" data-action="toggle-temp" title="Match Recipe Ideal Bake Temperature (+20%)">
+            <img src="./assets/icons/ui/temp_dial.png" alt="Temp" />
+            <span>${s.ovenTempMode === 'crisp_240' ? t(lang, 'crispTemp') : t(lang, 'gentleTemp')}</span>
+          </button>
+          ${steamReady ? `<button class="steam-lever-btn" id="hud-steam-lever" data-action="steam-vent">${t(lang, 'steamCrust')}</button>` : ''}
           <div class="rush-mini-gauge" data-open="contracts" title="Morning Sun Rush Meter">
             <div class="rush-mini-label">
               <span>${this.game.comboCount > 0 ? `${this.game.comboCount}x COMBO` : 'SUN RUSH'}</span>
@@ -397,24 +463,24 @@ export class HudController {
         <nav class="bottom-wood-dock" aria-label="Bakery Stations Navigation">
           <button class="dock-item" data-open="recipes">
             <img src="./assets/icons/ui/recipes.png" alt="Recipes" />
-            <span>Recipes</span>
+            <span>${t(lang, 'recipes')}</span>
           </button>
           <button class="dock-item" data-open="upgrades">
             <img src="./assets/icons/ui/upgrades.png" alt="Stations" />
-            <span>Stations</span>
+            <span>${t(lang, 'stations')}</span>
           </button>
           <button class="dock-item" data-open="branches">
             <img src="./assets/icons/ui/branches.png" alt="Branches" />
-            <span>Branches</span>
+            <span>${t(lang, 'branches')}</span>
           </button>
           <button class="dock-item" data-open="contracts">
             <img src="./assets/icons/ui/contracts.png" alt="Contracts" />
-            <span>Contracts</span>
+            <span>${t(lang, 'contracts')}</span>
             ${readyContracts > 0 ? `<span class="dock-dot"></span>` : ''}
           </button>
           <button class="dock-item" data-open="shop">
             <img src="./assets/icons/ui/vip_remove_ads.png" alt="VIP Shop" />
-            <span>${s.removeAdsPurchased ? 'VIP' : 'No Ads'}</span>
+            <span>${s.removeAdsPurchased ? t(lang, 'vip') : t(lang, 'noAds')}</span>
           </button>
         </nav>
       </div>
@@ -462,6 +528,27 @@ export class HudController {
       this.game.triggerSteamVent();
     });
 
+    this.hudRoot.querySelector('[data-action="toggle-temp"]')?.addEventListener('click', () => {
+      asmrAudio.unlock();
+      this.game.toggleOvenTempMode();
+    });
+
+    this.hudRoot.querySelector('[data-action="proof-dough"]')?.addEventListener('click', () => {
+      asmrAudio.unlock();
+      const ready = this.game.proofingSlots.find((p) => p.ready);
+      if (ready) this.game.slideDoughIntoOven(ready.slotIndex);
+      else this.game.stashDoughInProofer();
+    });
+
+    this.hudRoot.querySelector('[data-action="brew-drink"]')?.addEventListener('click', () => {
+      asmrAudio.unlock();
+      if (this.game.readyDrinkId) {
+        this.flashNotice('Next order automatically receives +50% Café Pairing!');
+      } else {
+        this.game.brewActiveDrink();
+      }
+    });
+
     this.hudRoot.querySelectorAll<HTMLElement>('[data-quick-recipe]').forEach((el) => {
       el.addEventListener('click', () => {
         asmrAudio.unlock();
@@ -496,6 +583,10 @@ export class HudController {
   // ==================== ALL BESPOKE ARTISAN MODALS ====================
 
   private renderModal(): void {
+    if (this.activeTurntable) {
+      this.activeTurntable.dispose();
+      this.activeTurntable = null;
+    }
     if (!this.activeModal) {
       this.modalRoot.innerHTML = '';
       return;
@@ -514,6 +605,18 @@ export class HudController {
         break;
       case 'contracts':
         html = this.buildContractsModal();
+        break;
+      case 'cafe':
+        html = this.buildCafeModal();
+        break;
+      case 'decor':
+        html = this.buildDecorModal();
+        break;
+      case 'scrapbook':
+        html = this.buildScrapbookModal();
+        break;
+      case 'turntable':
+        html = this.buildTurntableModal();
         break;
       case 'shop':
         html = this.buildShopModal();
@@ -566,13 +669,14 @@ export class HudController {
 
   private buildRecipesModal(): string {
     const s = this.game.save;
-    const tiers: RecipeTier[] = [1, 2, 3, 4, 5, 6];
+    const lang = s.settings.language || 'en';
+    const tiers: RecipeTier[] = [1, 2, 3, 4, 5, 6, 7, 8];
     const tabsHtml = `
       <div class="modal-tabs">
         ${tiers
           .map(
-            (t) =>
-              `<button class="modal-tab-btn ${this.recipeTierTab === t ? 'active' : ''}" data-tier-tab="${t}">T${t} · ${TIER_NAMES[t].split(' ')[0]}</button>`
+            (tNum) =>
+              `<button class="modal-tab-btn ${this.recipeTierTab === tNum ? 'active' : ''}" data-tier-tab="${tNum}">T${tNum} · ${TIER_NAMES[tNum].split(' ')[0]}</button>`
           )
           .join('')}
       </div>
@@ -586,14 +690,14 @@ export class HudController {
         const onMenu = s.featuredMenuIds.includes(r.id);
         const stars = this.game.getRecipeMasteryStars(r.id);
         const starStr = '★'.repeat(stars) + '☆'.repeat(5 - stars);
-        const perkBadge = stars >= 5 ? '5★ +25% Master' : stars >= 3 ? '3★ Glaze Shimmer' : '100% Halal Artisan';
+        const perkBadge = stars >= 5 ? '5★ +25% Master' : stars >= 3 ? '3★ Glaze Shimmer' : getIdealOvenTempForRecipe(r.id) === 'crisp_240' ? 'Ideal 240°C' : 'Ideal 180°C';
         const branchOk = s.unlockedBranches.includes(r.branchReq);
         const reqBranch = BRANCHES[r.branchReq];
 
         return `
           <div class="craft-card ${active ? 'highlighted' : ''}">
             <div class="craft-card-top">
-              <img class="craft-card-icon" src="./assets/icons/pastries/${r.id}.png" alt="${r.name}" />
+              <img class="craft-card-icon" src="./assets/icons/pastries/${r.id}.png" alt="${r.name}" ${unlocked ? `data-inspect-3d="${r.id}" style="cursor:pointer"` : ''} />
               <div class="craft-card-info">
                 <span class="craft-card-title">${r.name}</span>
                 <span class="craft-card-sub">Base ${formatCoins(r.basePrice)} Coins · ${r.bakeSeconds.toFixed(1)}s Bake</span>
@@ -602,16 +706,19 @@ export class HudController {
             </div>
             <p class="justified-copy" style="margin:0">${r.lore}</p>
             <div class="craft-card-actions">
-              ${
-                unlocked
-                  ? `<button class="craft-btn-sec" data-pin-menu="${r.id}">${onMenu ? 'On Menu ✓' : '+ Menu Slot'}</button>`
-                  : `<span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">Today’s Menu: ${s.featuredMenuIds.length}/3</span>`
-              }
+              <div style="display:flex;gap:6px">
+                ${
+                  unlocked
+                    ? `<button class="craft-btn-sec" data-pin-menu="${r.id}">${onMenu ? 'Menu ✓' : '+ Menu'}</button>
+                       <button class="craft-btn-sec" data-inspect-3d="${r.id}">${t(lang, 'inspect3d')}</button>`
+                    : `<span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">Today’s Menu: ${s.featuredMenuIds.length}/3</span>`
+                }
+              </div>
               ${
                 active
-                  ? `<button class="craft-btn-sec" disabled>Currently Baking</button>`
+                  ? `<button class="craft-btn-sec" disabled>Baking</button>`
                   : unlocked
-                    ? `<button class="craft-btn-pri" data-select-recipe="${r.id}">Bake This</button>`
+                    ? `<button class="craft-btn-pri" data-select-recipe="${r.id}">Bake</button>`
                     : !branchOk
                       ? `<button class="craft-btn-sec" disabled>Needs ${reqBranch.name}</button>`
                       : `<button class="craft-btn-pri" data-select-recipe="${r.id}" ${s.coins < r.unlockCost ? 'disabled' : ''}>Unlock · ${formatCoins(r.unlockCost)}</button>`
@@ -622,7 +729,156 @@ export class HudController {
       })
       .join('');
 
-    return this.wrapModal(`Artisan Ledger (${s.unlockedRecipes.length}/60)`, 'recipes', cards, tabsHtml);
+    return this.wrapModal(`Artisan Ledger (${s.unlockedRecipes.length}/80)`, 'recipes', cards, tabsHtml);
+  }
+
+  private buildCafeModal(): string {
+    const s = this.game.save;
+    const cards = CAFE_DRINKS.map((d) => {
+      const owned = s.unlockedDrinks.includes(d.id);
+      const active = s.activeDrinkId === d.id;
+      return `
+        <div class="craft-card ${active ? 'highlighted' : ''}">
+          <div class="craft-card-top">
+            <img class="craft-card-icon" src="./assets/icons/drinks/${d.id}.png" alt="${d.name}" />
+            <div class="craft-card-info">
+              <span class="craft-card-title">${d.name}</span>
+              <span class="craft-card-sub">100% Halal · +50% Café Pairing · ${d.brewSeconds.toFixed(1)}s Brew</span>
+            </div>
+          </div>
+          <p class="justified-copy" style="margin:0">${d.lore}</p>
+          <div class="craft-card-actions">
+            <span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">Pairs with any Pastry Order</span>
+            ${
+              active
+                ? `<button class="craft-btn-pri" data-brew-and-close="1">Brew Now</button>`
+                : owned
+                  ? `<button class="craft-btn-pri" data-select-drink="${d.id}">Select Drink</button>`
+                  : `<button class="craft-btn-pri" data-select-drink="${d.id}" ${s.coins < d.unlockCost ? 'disabled' : ''}>Unlock · ${formatCoins(d.unlockCost)}</button>`
+            }
+          </div>
+        </div>
+      `;
+    }).join('');
+    return this.wrapModal(`Halal Café Pairing Bar (${s.unlockedDrinks.length}/12)`, 'cafe_bar', cards);
+  }
+
+  private buildDecorModal(): string {
+    const s = this.game.save;
+    const cats: { id: DecorCategory; label: string }[] = [
+      { id: 'metalware', label: 'Metalware' },
+      { id: 'floor', label: 'Floor' },
+      { id: 'counter', label: 'Counter' },
+      { id: 'awning', label: 'Awning' },
+    ];
+    const tabsHtml = `
+      <div class="modal-tabs">
+        ${cats.map((c) => `<button class="modal-tab-btn ${this.decorTab === c.id ? 'active' : ''}" data-decor-tab="${c.id}">${c.label}</button>`).join('')}
+      </div>
+    `;
+    const items = DECOR_ITEMS.filter((d) => d.category === this.decorTab);
+    const cards = items
+      .map((item) => {
+        const owned = s.unlockedDecor.includes(item.id);
+        const equipped = s.decor[item.category] === item.id;
+        return `
+          <div class="craft-card ${equipped ? 'highlighted' : ''}">
+            <div class="craft-card-top">
+              <div class="decor-swatch" style="background:${item.secondaryHex ? `linear-gradient(135deg, ${item.previewHex} 50%, ${item.secondaryHex} 50%)` : item.previewHex}"></div>
+              <div class="craft-card-info">
+                <span class="craft-card-title">${item.name}</span>
+                <span class="craft-card-sub">${owned ? 'Owned · Instant 3D Swap' : `Deterministic Unlock · ${item.starCost} Mastery Stars`}</span>
+              </div>
+            </div>
+            <p class="justified-copy" style="margin:0">${item.description}</p>
+            <div class="craft-card-actions" style="justify-content:flex-end">
+              ${
+                equipped
+                  ? `<button class="craft-btn-sec" disabled>Equipped ✓</button>`
+                  : owned
+                    ? `<button class="craft-btn-pri" data-select-decor="${item.id}">Apply Style</button>`
+                    : `<button class="craft-btn-pri" data-select-decor="${item.id}" ${s.stars < item.starCost ? 'disabled' : ''}>Unlock · ${item.starCost}★</button>`
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+    return this.wrapModal(`Workshop Decor (${s.stars}★)`, 'decor_palette', cards, tabsHtml);
+  }
+
+  private buildScrapbookModal(): string {
+    const s = this.game.save;
+    const tabsHtml = `
+      <div class="modal-tabs" style="grid-template-columns:repeat(2,1fr)">
+        <button class="modal-tab-btn ${this.scrapbookTab === 'postcards' ? 'active' : ''}" data-sb-tab="postcards">Postcards (5 Branches)</button>
+        <button class="modal-tab-btn ${this.scrapbookTab === 'records' ? 'active' : ''}" data-sb-tab="records">Hall of Hearth Records</button>
+      </div>
+    `;
+
+    let body = '';
+    if (this.scrapbookTab === 'postcards') {
+      body = POSTCARDS.map((pc) => {
+        const unlocked = s.unlockedBranches.includes(pc.branchIndex);
+        return `
+          <div class="craft-card ${unlocked ? 'highlighted' : ''}">
+            <img class="postcard-img ${unlocked ? '' : 'locked-pc'}" src="${pc.image}" alt="${pc.title}" />
+            <div class="craft-card-title">${pc.title}</div>
+            <div class="craft-card-sub">${pc.subtitle} ${unlocked ? '· Collected ✓' : '· Open Branch to Collect'}</div>
+            <p class="justified-copy" style="margin:0">${pc.journalNote}</p>
+          </div>
+        `;
+      }).join('');
+    } else {
+      body = BRANCHES.map((b) => {
+        const rec = s.branchRecords[b.index] || { bestDayCoins: 0, bestCombo: 0, daysCleared: 0 };
+        const owned = s.unlockedBranches.includes(b.index);
+        return `
+          <div class="craft-card ${owned ? 'highlighted' : ''}">
+            <div class="craft-card-title">${b.name}</div>
+            <div class="craft-card-sub">${owned ? `Days Cleared: ${rec.daysCleared} · Prestige ${b.prestigeMultiplier}x` : 'Branch Locked'}</div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:var(--ink-primary)">
+              <span>Best Day Revenue: ${formatCoins(rec.bestDayCoins)}</span>
+              <span>Best Combo: ${rec.bestCombo}x</span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    return this.wrapModal('Bakery Scrapbook & Records', 'scrapbook', body, tabsHtml);
+  }
+
+  private buildTurntableModal(): string {
+    const r = RECIPE_MAP[this.inspectRecipeId] || RECIPES[0];
+    const m = this.game.save.recipeMastery[r.id] || { bakedCount: 0, perfectCount: 0 };
+    const stars = this.game.getRecipeMasteryStars(r.id);
+    const starStr = '★'.repeat(stars) + '☆'.repeat(5 - stars);
+    const ideal = getIdealOvenTempForRecipe(r.id) === 'crisp_240' ? '240°C Crisp Hearth' : '180°C Gentle Patisserie';
+    const body = `
+      <div class="turntable-stage">
+        <canvas id="turntable-canvas"></canvas>
+        <div class="turntable-hint">Drag 1 Finger to Spin 360°</div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div class="craft-card-title" style="font-size:16px">${r.name}</div>
+          <div class="craft-card-sub">${r.tierName} · Ideal: ${ideal}</div>
+        </div>
+        <span class="stars-row" style="font-size:15px">${starStr}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;color:var(--ink-secondary)">
+        <span>Total Baked: ${m.bakedCount}</span>
+        <span>Golden-Crust Perfects: ${m.perfectCount}</span>
+        <span>Base: ${formatCoins(r.basePrice)}</span>
+      </div>
+      <p class="justified-copy" style="margin:0">${r.lore}</p>
+      <div class="craft-card-actions" style="justify-content:space-between">
+        <button class="craft-btn-sec" data-open-modal="recipes">Back to Ledger</button>
+        <button class="craft-btn-pri" data-select-recipe="${r.id}">Bake Now</button>
+      </div>
+    `;
+    return this.wrapModal('3D Pastry Studio Viewer', 'recipes', body);
   }
 
   private buildUpgradesModal(): string {
@@ -862,23 +1118,35 @@ export class HudController {
 
   private buildSettingsModal(): string {
     const cfg = this.game.save.settings;
+    const lang = cfg.language || 'en';
     const body = `
       <div class="setting-row">
         <div class="setting-left">
           <img src="./assets/icons/ui/theme_toggle.png" alt="" />
           <div>
-            <div class="craft-card-title">Bakery Theme</div>
-            <div style="font-size:11px;color:var(--ink-secondary)">${cfg.theme === 'light' ? 'Sunlit Morning (Light)' : 'Candle-Lantern Twilight (Dark)'}</div>
+            <div class="craft-card-title">${t(lang, 'themeLabel')}</div>
+            <div style="font-size:11px;color:var(--ink-secondary)">${cfg.theme === 'light' ? t(lang, 'themeLight') : t(lang, 'themeDark')}</div>
           </div>
         </div>
-        <button class="toggle-pill" data-setting="theme">${cfg.theme === 'light' ? 'Light Mode' : 'Dark Mode'}</button>
+        <button class="toggle-pill" data-setting="theme">${cfg.theme === 'light' ? 'Light' : 'Dark'}</button>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-left">
+          <img src="./assets/icons/ui/recipes.png" alt="" />
+          <div>
+            <div class="craft-card-title">${t(lang, 'languageLabel')}</div>
+            <div style="font-size:11px;color:var(--ink-secondary)">${lang === 'en' ? 'English (Default)' : 'Bahasa Indonesia'}</div>
+          </div>
+        </div>
+        <button class="toggle-pill" data-setting="language">${lang === 'en' ? 'English' : 'Indonesia'}</button>
       </div>
 
       <div class="setting-row">
         <div class="setting-left">
           <img src="./assets/icons/ui/bell_sound.png" alt="" />
           <div>
-            <div class="craft-card-title">Bakery ASMR Foley SFX</div>
+            <div class="craft-card-title">${t(lang, 'sfxLabel')}</div>
             <div style="font-size:11px;color:var(--ink-secondary)">Dough squish, crust crackle &amp; bell (Zero music)</div>
           </div>
         </div>
@@ -889,7 +1157,7 @@ export class HudController {
         <div class="setting-left">
           <img src="./assets/icons/ui/oven.png" alt="" />
           <div>
-            <div class="craft-card-title">Cozy Hearth &amp; Breeze Ambient</div>
+            <div class="craft-card-title">${t(lang, 'ambientLabel')}</div>
             <div style="font-size:11px;color:var(--ink-secondary)">Warm street breeze &amp; ember crackle</div>
           </div>
         </div>
@@ -900,7 +1168,7 @@ export class HudController {
         <div class="setting-left">
           <img src="./assets/icons/ui/upgrades.png" alt="" />
           <div>
-            <div class="craft-card-title">Tactile Haptics</div>
+            <div class="craft-card-title">${t(lang, 'hapticsLabel')}</div>
             <div style="font-size:11px;color:var(--ink-secondary)">Vibration feedback on score &amp; pull</div>
           </div>
         </div>
@@ -908,25 +1176,31 @@ export class HudController {
       </div>
 
       <div class="craft-card-actions" style="justify-content:space-between;margin-top:4px">
+        <button class="craft-btn-sec" data-open-modal="achievements">
+          <img src="./assets/icons/ui/achievements.png" alt="" style="width:18px;height:18px" /> ${t(lang, 'achievements')}
+        </button>
         <button class="craft-btn-sec" data-native-action="rate">
-          <img src="./assets/icons/ui/rate.png" alt="" style="width:18px;height:18px" /> Rate App
+          <img src="./assets/icons/ui/rate.png" alt="" style="width:18px;height:18px" /> ${t(lang, 'rateApp')}
         </button>
+      </div>
+
+      <div class="craft-card-actions" style="justify-content:space-between">
         <button class="craft-btn-sec" data-native-action="share">
-          <img src="./assets/icons/ui/share.png" alt="" style="width:18px;height:18px" /> Share
+          <img src="./assets/icons/ui/share.png" alt="" style="width:18px;height:18px" /> ${t(lang, 'share')}
         </button>
+        <button class="craft-btn-sec" data-iap-action="restore">${t(lang, 'restorePurchases')}</button>
       </div>
 
       <div class="craft-card-actions" style="justify-content:space-between">
-        <button class="craft-btn-sec" data-iap-action="restore">Restore Purchases</button>
-        <button class="craft-btn-sec" data-open-modal="about">About F7</button>
+        <button class="craft-btn-sec" data-open-modal="about">${t(lang, 'about')}</button>
+        <button class="craft-btn-sec" data-open-modal="privacy">${t(lang, 'privacy')}</button>
       </div>
 
-      <div class="craft-card-actions" style="justify-content:space-between">
-        <button class="craft-btn-sec" data-open-modal="privacy">Privacy Policy</button>
-        <button class="craft-btn-sec" data-replay-onboarding="1">Replay Guide</button>
+      <div class="craft-card-actions" style="justify-content:center">
+        <button class="craft-btn-sec" data-replay-onboarding="1">${t(lang, 'replayGuide')}</button>
       </div>
     `;
-    return this.wrapModal('Bakery Settings', 'settings', body);
+    return this.wrapModal(t(lang, 'settings'), 'settings', body);
   }
 
   private buildAboutModal(): string {
@@ -935,7 +1209,7 @@ export class HudController {
         <img src="./assets/brand/app_icon_master.png" alt="Crust & Crumb" style="width:66px;height:66px;border-radius:16px;border:2px solid #D9A441" />
         <div>
           <div class="craft-card-title" style="font-size:16px">Crust &amp; Crumb: Artisan Bakery 3D</div>
-          <div class="craft-card-sub">Version 1.0.0 · Crafted by F7 Developer</div>
+          <div class="craft-card-sub">Version 2.0.0 · Crafted by F7 Developer</div>
         </div>
       </div>
       <p class="justified-copy" style="margin:0">
@@ -1088,6 +1362,60 @@ export class HudController {
       });
     });
 
+    root.querySelectorAll<HTMLElement>('[data-inspect-3d]').forEach((el) => {
+      el.addEventListener('click', () => {
+        asmrAudio.playUiWoodTap();
+        this.inspectRecipeId = el.dataset.inspect3d!;
+        this.openModal('turntable');
+      });
+    });
+
+    // Mount live 360-degree 3D Pastry Studio Turntable if modal is open!
+    if (this.activeModal === 'turntable') {
+      const ttCanvas = root.querySelector('#turntable-canvas') as HTMLCanvasElement | null;
+      if (ttCanvas) {
+        this.activeTurntable = new PastryTurntable(ttCanvas, this.getPastryTemplateFn(this.inspectRecipeId));
+      }
+    }
+
+    // Halal Cafe Bar actions
+    root.querySelectorAll<HTMLElement>('[data-select-drink]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const res = this.game.selectOrUnlockDrink(el.dataset.selectDrink!);
+        this.flashNotice(res.msg);
+        this.renderModal();
+      });
+    });
+    root.querySelector('[data-brew-and-close]')?.addEventListener('click', () => {
+      this.game.brewActiveDrink();
+      this.closeModal();
+    });
+
+    // Workshop Decor tabs & unlock/apply
+    root.querySelectorAll<HTMLElement>('[data-decor-tab]').forEach((el) => {
+      el.addEventListener('click', () => {
+        asmrAudio.playUiWoodTap();
+        this.decorTab = el.dataset.decorTab as DecorCategory;
+        this.renderModal();
+      });
+    });
+    root.querySelectorAll<HTMLElement>('[data-select-decor]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const res = this.game.selectOrUnlockDecor(el.dataset.selectDecor!);
+        this.flashNotice(res.msg);
+        this.renderModal();
+      });
+    });
+
+    // Scrapbook / Hall of Hearth Records tabs
+    root.querySelectorAll<HTMLElement>('[data-sb-tab]').forEach((el) => {
+      el.addEventListener('click', () => {
+        asmrAudio.playUiWoodTap();
+        this.scrapbookTab = el.dataset.sbTab as 'postcards' | 'records';
+        this.renderModal();
+      });
+    });
+
     root.querySelectorAll<HTMLElement>('[data-buy-upgrade]').forEach((el) => {
       el.addEventListener('click', () => {
         const res = this.game.buyStationUpgrade(el.dataset.buyUpgrade as any);
@@ -1135,6 +1463,8 @@ export class HudController {
         const key = el.dataset.setting;
         if (key === 'theme') {
           this.game.setTheme(this.game.save.settings.theme === 'light' ? 'dark' : 'light');
+        } else if (key === 'language') {
+          this.game.setLanguage((this.game.save.settings.language || 'en') === 'en' ? 'id' : 'en');
         } else if (key === 'sfx') {
           this.game.setSfxEnabled(!this.game.save.settings.sfxEnabled);
         } else if (key === 'ambient') {

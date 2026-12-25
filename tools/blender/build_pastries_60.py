@@ -289,6 +289,30 @@ PASTRY_SPECS = [
     ("vanilla_cannele",     "canele",      (0.32, 0.14, 0.07), (0.48, 0.22, 0.10), 0.20, 0.78),
     ("royal_galette_des_rois","pithivier", (0.85, 0.52, 0.16), (0.92, 0.68, 0.26), 0.24, 0.72),
     ("grand_artisan_crown", "ring_crown",  (0.90, 0.60, 0.18), (0.40, 0.68, 0.26), 0.24, 0.70),
+
+    # Tier 7: Heritage & Eid Bakebook (61-70)
+    ("pistachio_kunafa_cheesecake", "cake_round", (0.94, 0.88, 0.74), (0.42, 0.70, 0.26), 0.34, 0.48),
+    ("saffron_basbousa",            "cake_square",(0.92, 0.66, 0.22), (0.96, 0.90, 0.74), 0.30, 0.62),
+    ("honey_almond_briouat",        "scone",      (0.86, 0.58, 0.20), (0.95, 0.86, 0.64), 0.24, 0.72),
+    ("spiced_date_kleicha",         "maamoul",    (0.82, 0.54, 0.24), (0.42, 0.20, 0.12), 0.44, 0.36),
+    ("golden_honey_luqaimat",       "choux_tower",(0.86, 0.52, 0.14), (0.96, 0.88, 0.68), 0.18, 0.84),
+    ("cream_cardamom_qatayef",      "turnover",   (0.85, 0.60, 0.28), (0.42, 0.70, 0.28), 0.36, 0.42),
+    ("rolled_walnut_baklava",       "biscotti",   (0.85, 0.56, 0.20), (0.48, 0.28, 0.14), 0.24, 0.70),
+    ("orange_blossom_ghraybeh",     "ring_crown", (0.96, 0.91, 0.78), (0.42, 0.70, 0.28), 0.68, 0.08),
+    ("spiced_tamarind_fig_tart",    "tart_peaks", (0.84, 0.58, 0.28), (0.46, 0.16, 0.26), 0.28, 0.58),
+    ("royal_maamoul_tower",         "choux_tower",(0.88, 0.74, 0.48), (0.40, 0.68, 0.26), 0.52, 0.24),
+
+    # Tier 8: Autumn Orchard & Spice Bakebook (71-80)
+    ("spiced_pumpkin_brioche",      "boule",      (0.88, 0.48, 0.14), (0.44, 0.24, 0.12), 0.42, 0.38),
+    ("roasted_chestnut_mont_blanc", "fluted_bun", (0.64, 0.42, 0.26), (0.98, 0.96, 0.92), 0.54, 0.18),
+    ("pecan_maple_galette",         "galette",    (0.82, 0.54, 0.22), (0.48, 0.24, 0.10), 0.24, 0.72),
+    ("cinnamon_babka_wreath",       "ring_crown", (0.70, 0.38, 0.16), (0.24, 0.12, 0.07), 0.30, 0.56),
+    ("gingerbread_honey_loaf",      "tin_loaf",   (0.56, 0.30, 0.14), (0.98, 0.96, 0.90), 0.46, 0.34),
+    ("caramelized_pear_clafoutis",  "tart_pear",  (0.90, 0.72, 0.38), (0.82, 0.52, 0.20), 0.34, 0.48),
+    ("hazelnut_mocha_gateau",       "cake_round", (0.44, 0.26, 0.16), (0.22, 0.11, 0.07), 0.24, 0.72),
+    ("cranberry_orange_scone",      "scone",      (0.86, 0.64, 0.34), (0.76, 0.12, 0.20), 0.56, 0.24),
+    ("cardamom_apple_crisp",        "kunafa",     (0.80, 0.48, 0.18), (0.90, 0.66, 0.30), 0.54, 0.32),
+    ("warm_speculoos_tart",         "tart",       (0.70, 0.40, 0.18), (0.58, 0.30, 0.12), 0.26, 0.62),
 ]
 
 
@@ -559,7 +583,7 @@ def build_all_60_pastries():
 
     print(f"[Pastries] Built {len(objs)} distinct 3D halal pastries!")
 
-    # Export all 60 pastries centered at origin into pastries_pack.glb
+    # Export all 80 pastries centered at origin into pastries_pack.glb
     out_path = os.path.join(MODELS_DIR, "pastries_pack.glb")
     bpy.ops.export_scene.gltf(
         filepath=out_path,
@@ -569,7 +593,8 @@ def build_all_60_pastries():
         export_materials='EXPORT',
         export_yup=True,
     )
-    print(f"[Pastries] Exported {out_path} ({os.path.getsize(out_path)/1024:.1f} KB)")
+    print(f"[Pastries] Exported {len(objs)} sculpted 3D pastries -> {out_path} ({os.path.getsize(out_path)/1024:.1f} KB)")
+    return
 
     # Arrange on a sunlit walnut studio grid for visual QA render!
     cols = 10

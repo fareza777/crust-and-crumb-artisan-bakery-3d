@@ -19,15 +19,30 @@ export function createDefaultSave(): SaveStateV1 {
     glass_showcase: 0,
     boxing_chute: 0,
     drive_thru_van: 0,
+    clockwork_press: 0,
+    peel_rail: 0,
   };
 
   return {
     schemaVersion: 1,
     savedAt: Date.now(),
     coins: 60,
-    stars: 5,
+    stars: 8,
     activeRecipeId: 'country_sourdough',
     featuredMenuIds: ['country_sourdough'],
+    ovenTempMode: 'crisp_240',
+    unlockedDrinks: ['arabic_qahwa'],
+    activeDrinkId: 'arabic_qahwa',
+    unlockedDecor: ['metal_brass', 'floor_terracotta', 'counter_carrara', 'awning_terracotta'],
+    decor: {
+      metalware: 'metal_brass',
+      floor: 'floor_terracotta',
+      counter: 'counter_carrara',
+      awning: 'awning_terracotta',
+    },
+    branchRecords: {
+      0: { bestDayCoins: 0, bestCombo: 0, daysCleared: 0 },
+    },
     currentBranchIndex: 0,
     unlockedBranches: [0],
     unlockedRecipes: ['country_sourdough'],
@@ -43,6 +58,7 @@ export function createDefaultSave(): SaveStateV1 {
     rushBoostTokens: 1,
     settings: {
       theme: 'light', // Mandatory F7 default Light Mode
+      language: 'en', // Mandatory F7 default English
       sfxEnabled: true,
       ambientEnabled: true,
       hapticsEnabled: true,
@@ -79,6 +95,12 @@ function sanitizeSave(raw: unknown): SaveStateV1 | null {
     unlockedBranches: Array.isArray(obj.unlockedBranches) && obj.unlockedBranches.length > 0 ? obj.unlockedBranches : def.unlockedBranches,
     unlockedRecipes: Array.isArray(obj.unlockedRecipes) && obj.unlockedRecipes.length > 0 ? obj.unlockedRecipes : def.unlockedRecipes,
     featuredMenuIds: Array.isArray(obj.featuredMenuIds) && obj.featuredMenuIds.length > 0 ? obj.featuredMenuIds.slice(0, 3) : [obj.activeRecipeId || def.activeRecipeId],
+    ovenTempMode: obj.ovenTempMode === 'gentle_180' ? 'gentle_180' : 'crisp_240',
+    unlockedDrinks: Array.isArray(obj.unlockedDrinks) && obj.unlockedDrinks.length > 0 ? obj.unlockedDrinks : def.unlockedDrinks,
+    activeDrinkId: obj.activeDrinkId || def.activeDrinkId,
+    unlockedDecor: Array.isArray(obj.unlockedDecor) && obj.unlockedDecor.length > 0 ? obj.unlockedDecor : def.unlockedDecor,
+    decor: { ...def.decor, ...(obj.decor || {}) },
+    branchRecords: obj.branchRecords && typeof obj.branchRecords === 'object' ? obj.branchRecords : def.branchRecords,
     recipeMastery: obj.recipeMastery && typeof obj.recipeMastery === 'object' ? obj.recipeMastery : def.recipeMastery,
     upgrades: { ...def.upgrades, ...(obj.upgrades || {}) },
     settings: { ...def.settings, ...(obj.settings || {}) },

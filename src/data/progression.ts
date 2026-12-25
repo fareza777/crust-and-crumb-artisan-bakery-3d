@@ -88,6 +88,28 @@ export const STATION_UPGRADES: StationUpgradeDef[] = [
     icon: './assets/icons/ui/contracts.png',
     effectLabel: (lvl) => `+${lvl * 25}% Van Bonus · +${lvl * 30}% Offline Rate`,
   },
+  {
+    id: 'clockwork_press',
+    name: 'Clockwork Brass Dough Press',
+    shortDesc: 'Vintage geared brass press that auto-shapes dough rhythmically',
+    lore: 'A purely mechanical walnut-and-brass baker contraption powered by coiled springs that gently presses and scores raw dough automatically on the marble counter.',
+    maxLevel: 6,
+    baseCost: 420,
+    costMult: 2.5,
+    icon: './assets/icons/ui/settings.png',
+    effectLabel: (lvl) => (lvl === 0 ? 'Manual Shaping' : `Auto-Shapes +${lvl * 16}% / sec`),
+  },
+  {
+    id: 'peel_rail',
+    name: 'Mechanical Peel Rail Loader',
+    shortDesc: 'Brass counter rail that auto-slides scored dough into open decks',
+    lore: 'Precision brass rail guide beneath the baker peel that automatically transfers completed dough from the marble slab or proofing cabinet into free stone oven decks.',
+    maxLevel: 5,
+    baseCost: 650,
+    costMult: 2.6,
+    icon: './assets/icons/ui/oven.png',
+    effectLabel: (lvl) => (lvl === 0 ? 'Manual Loading' : `Auto-Loads every ${Math.max(1.2, 4.2 - lvl * 0.6).toFixed(1)}s`),
+  },
 ];
 
 export const BRANCHES: BranchDef[] = [
