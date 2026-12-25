@@ -1,0 +1,25 @@
+# Dependencies & Build
+node_modules/
+dist/
+releases/
+*.local
+
+# Android build outputs (keep source, exclude transient caches)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+
+# Raw asset generation intermediates
+tools/assets/raw_*.png
+tools/blender/*.blend1
+tools/blender/qa_renders/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

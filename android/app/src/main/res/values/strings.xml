@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Crust &amp; Crumb: Artisan Bakery 3D</string>
+    <string name="title_activity_main">Crust &amp; Crumb: Artisan Bakery 3D</string>
+    <string name="package_name">com.f7developer.crustandcrumb</string>
+    <string name="custom_url_scheme">com.f7developer.crustandcrumb</string>
+</resources>

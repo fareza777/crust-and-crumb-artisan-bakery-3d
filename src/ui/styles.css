@@ -1,0 +1,1303 @@
+:root {
+  --banner-height: 54px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  /* Light Mode (Default Sunlit Morning Artisan Patisserie) */
+  --bg-page: #FBF3E4;
+  --parchment-bg: #FCF6EA;
+  --parchment-alt: #F4E6CE;
+  --parchment-border: #C49762;
+  --wood-dark: #4A2B16;
+  --wood-mid: #744522;
+  --brass-gold: #D9A441;
+  --brass-bright: #F7CA5E;
+  --ink-primary: #3A2212;
+  --ink-secondary: #6E4A2F;
+  --ink-light: #FFF8EC;
+  --accent-crust: #C96B22;
+  --accent-pistachio: #4E8A38;
+  --accent-warn: #B83A26;
+  --modal-backdrop: rgba(46, 28, 15, 0.56);
+  --card-shadow: 0 6px 18px rgba(58, 34, 18, 0.22);
+}
+
+html[data-theme='dark'] {
+  /* Cozy Dark Mode (Warm Candle-Lantern Twilight Bakery) */
+  --bg-page: #181A26;
+  --parchment-bg: #262123;
+  --parchment-alt: #322A2B;
+  --parchment-border: #8C6639;
+  --wood-dark: #1F140E;
+  --wood-mid: #4B2E1A;
+  --brass-gold: #E3AF4B;
+  --brass-bright: #FFD773;
+  --ink-primary: #F7EAD6;
+  --ink-secondary: #CDB597;
+  --ink-light: #FFF8EC;
+  --accent-crust: #E5873A;
+  --accent-pistachio: #6BB34F;
+  --accent-warn: #E05943;
+  --modal-backdrop: rgba(8, 7, 14, 0.74);
+  --card-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: 'Segoe UI', 'Roboto', 'Helvetica Neue', Arial, sans-serif;
+  touch-action: none;
+}
+
+#bakery-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+/* ==================== DUAL SEQUENTIAL SPLASH SCREENS ==================== */
+#splash-root {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  pointer-events: auto;
+}
+#splash-root.hidden {
+  display: none;
+  pointer-events: none;
+}
+
+.splash-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.48s ease;
+}
+
+.splash-layer.game-splash {
+  background: #FBF3E4;
+}
+
+.splash-layer.game-splash img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  max-width: 560px;
+}
+
+.splash-game-footer {
+  position: absolute;
+  bottom: calc(64px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(270px, 74vw);
+}
+
+.splash-bar-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(74, 43, 22, 0.16);
+  border: 1.5px solid rgba(154, 102, 42, 0.5);
+  overflow: hidden;
+}
+
+.splash-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #C87B28, #F4C452);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.splash-caption {
+  font-family: Georgia, 'Palatino Linotype', serif;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #6B4121;
+  text-transform: uppercase;
+}
+
+.splash-layer.f7-splash {
+  background: #07060C;
+}
+
+.splash-layer.f7-splash video,
+.splash-layer.f7-splash img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #07060C;
+}
+
+.splash-skip-hint {
+  position: absolute;
+  bottom: calc(18px + var(--safe-bottom));
+  right: 18px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 240, 200, 0.65);
+  background: rgba(0, 0, 0, 0.32);
+  padding: 5px 11px;
+  border-radius: 999px;
+}
+
+/* ==================== CUSTOM ARTISAN DISPLAY LETTERING ==================== */
+.artisan-display {
+  font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #FFF4DC;
+  text-shadow:
+    0 2px 0 #4B2810,
+    0 3px 6px rgba(32, 16, 6, 0.65);
+}
+
+.artisan-num {
+  font-family: Georgia, 'Palatino Linotype', serif;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #FFF4D2;
+  text-shadow: 0 1.5px 0 #4A2810, 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.justified-copy {
+  text-align: justify;
+  text-justify: inter-word;
+  hyphens: auto;
+  line-height: 1.52;
+  font-size: 13.5px;
+  color: var(--ink-secondary);
+}
+
+/* ==================== MAIN HUD OVERLAY (ZERO TEMPLATES) ==================== */
+#hud-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-top: calc(8px + var(--safe-top));
+  padding-bottom: calc(var(--banner-height) + var(--safe-bottom) + 6px);
+  padding-left: calc(10px + var(--safe-left));
+  padding-right: calc(10px + var(--safe-right));
+}
+
+.hud-top-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.hud-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+/* Nano Banana Honey-Walnut Wood Header Plaque */
+.branch-plaque {
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  max-width: 240px;
+  height: 50px;
+  padding: 4px 16px 6px 14px;
+  background-image: url('/assets/ui/hud_wood_plaque.png');
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  cursor: pointer;
+  border: none;
+  background-color: transparent;
+  text-align: left;
+}
+
+.branch-plaque img.plaque-icon {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.4));
+}
+
+.branch-plaque-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.1;
+}
+
+.branch-plaque-name {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.branch-plaque-meta {
+  font-size: 10px;
+  font-weight: 700;
+  color: #FAD98B;
+  text-shadow: 0 1px 2px rgba(32, 16, 6, 0.75);
+}
+
+/* Nano Banana Embossed Brass Coin & Star Pills */
+.currency-stack {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.brass-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 40px;
+  min-width: 96px;
+  padding: 0 14px;
+  background-image: url('/assets/ui/hud_coin_pill.png');
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  border: none;
+  background-color: transparent;
+  cursor: pointer;
+}
+
+.brass-pill.compact {
+  min-width: 68px;
+  padding: 0 11px;
+}
+
+.brass-pill img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
+}
+
+.brass-pill span {
+  font-size: 13.5px;
+}
+
+/* Top-Right Bespoke Artisan Stamp Buttons */
+.hud-quick-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quick-stamps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.stamp-btn {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2px solid #D9A441;
+  background: radial-gradient(circle at 32% 28%, #8F562C, #4C2A14);
+  box-shadow: 0 3px 8px rgba(36, 18, 8, 0.42), inset 0 1px 2px rgba(255, 224, 160, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.stamp-btn:active {
+  transform: scale(0.92);
+}
+
+.stamp-btn img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.stamp-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #C93A28;
+  border: 1.5px solid #FFE2A8;
+  color: #FFF9EE;
+  font-size: 10px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ==================== MORNING SUN RUSH WHEAT BANNER ==================== */
+.rush-banner-wrap {
+  align-self: center;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(310px, 86vw);
+  height: 52px;
+  background-image: url('/assets/ui/rush_wheat_banner.png');
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  animation: rushPulse 1.2s ease-in-out infinite alternate;
+  margin-top: 2px;
+}
+
+.rush-banner-text {
+  font-family: Georgia, serif;
+  font-weight: 800;
+  font-size: 12.5px;
+  color: #5A2E0E;
+  text-shadow: 0 1px 0 rgba(255, 248, 225, 0.9);
+  letter-spacing: 0.04em;
+}
+
+@keyframes rushPulse {
+  from { transform: scale(0.98); filter: drop-shadow(0 0 8px rgba(255, 198, 70, 0.4)); }
+  to   { transform: scale(1.03); filter: drop-shadow(0 0 16px rgba(255, 198, 70, 0.85)); }
+}
+
+/* ==================== MIDDLE STAGE: SCALLOPED ORDER TICKETS + BRASS OVEN DIAL ==================== */
+.hud-mid-stage {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding-top: 4px;
+  pointer-events: none;
+}
+
+.orders-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  max-width: 126px;
+}
+
+/* Nano Banana Scalloped Parchment Bakery Order Ticket */
+.order-ticket {
+  pointer-events: auto;
+  position: relative;
+  width: 96px;
+  min-height: 98px;
+  padding: 15px 8px 8px;
+  background-image: url('/assets/ui/parchment_ticket.png');
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  border: none;
+  background-color: transparent;
+  cursor: pointer;
+  filter: drop-shadow(0 4px 8px rgba(42, 24, 10, 0.34));
+  transition: transform 0.14s ease;
+}
+
+.order-ticket:active {
+  transform: scale(0.94);
+}
+
+.order-ticket.ready-pulse {
+  animation: ticketBounce 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes ticketBounce {
+  from { transform: translateY(0) scale(1); filter: drop-shadow(0 4px 10px rgba(240, 178, 52, 0.55)); }
+  to   { transform: translateY(-3px) scale(1.04); filter: drop-shadow(0 6px 14px rgba(248, 194, 66, 0.9)); }
+}
+
+.order-ticket-tag {
+  font-size: 9px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8A4B1A;
+}
+
+.order-ticket.van-ticket .order-ticket-tag {
+  color: #2E6A44;
+}
+
+.order-ticket img.order-pastry-img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+.order-ticket-qty {
+  font-family: Georgia, serif;
+  font-size: 12px;
+  font-weight: 800;
+  color: #462510;
+}
+
+.order-ticket-cta {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #FFF7E4;
+  background: linear-gradient(180deg, #C8782B, #8E4A16);
+  border: 1px solid #F2C96B;
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.order-ticket.disabled-ticket .order-ticket-cta {
+  background: rgba(110, 74, 47, 0.35);
+  color: #5C3A20;
+  border-color: rgba(110, 74, 47, 0.3);
+}
+
+/* Nano Banana Analog Embossed Brass Oven-Timer Dial */
+.oven-dial-column {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.oven-dial-widget {
+  pointer-events: auto;
+  position: relative;
+  width: 96px;
+  height: 96px;
+  background-image: url('/assets/ui/oven_timer_dial.png');
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  border: none;
+  background-color: transparent;
+  cursor: pointer;
+  filter: drop-shadow(0 5px 10px rgba(42, 24, 10, 0.45));
+  transition: transform 0.14s ease;
+}
+
+.oven-dial-widget:active {
+  transform: scale(0.93);
+}
+
+.oven-dial-widget.in-sweet-spot {
+  animation: sweetGlow 0.55s ease-in-out infinite alternate;
+}
+
+@keyframes sweetGlow {
+  from { transform: scale(1.0); filter: drop-shadow(0 0 10px rgba(255, 200, 52, 0.8)); }
+  to   { transform: scale(1.08); filter: drop-shadow(0 0 22px rgba(255, 214, 72, 1)); }
+}
+
+.oven-dial-needle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 44px;
+  margin-left: -11px;
+  margin-top: -34px;
+  transform-origin: 50% 34px;
+  pointer-events: none;
+}
+
+.oven-dial-status {
+  position: absolute;
+  bottom: -14px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #4A2B16;
+  border: 1.5px solid #E5B44E;
+  color: #FFF5DA;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.oven-dial-widget.in-sweet-spot .oven-dial-status {
+  background: linear-gradient(180deg, #E89E28, #B56214);
+  color: #FFFDF5;
+}
+
+.oven-dial-widget.is-burned .oven-dial-status {
+  background: #9E291A;
+}
+
+.oven-decks-strip {
+  display: flex;
+  gap: 5px;
+  margin-top: 10px;
+  pointer-events: auto;
+}
+
+.deck-chip {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid #DFAD4B;
+  background: rgba(58, 34, 18, 0.85);
+  color: #FFF5DA;
+  font-size: 10px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.deck-chip.baking {
+  background: #B8611B;
+}
+
+.deck-chip.sweet {
+  background: #E8A622;
+  color: #3A200C;
+  box-shadow: 0 0 8px #FFD561;
+}
+
+.deck-chip.burned {
+  background: #9C2518;
+}
+
+/* Combo & Rush Gauge Mini Pill */
+.rush-mini-gauge {
+  pointer-events: auto;
+  width: 96px;
+  padding: 5px 8px;
+  border-radius: 12px;
+  background: rgba(66, 38, 19, 0.88);
+  border: 1.5px solid #D9A441;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.rush-mini-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #FCE3A1;
+}
+
+.rush-mini-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 245, 220, 0.16);
+  overflow: hidden;
+}
+
+.rush-mini-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #E38A26, #FFE066);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+/* ==================== BOTTOM TACTILE CONTROLS + WOOD DOCK ==================== */
+.hud-bottom-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.counter-action-strip {
+  pointer-events: auto;
+  width: min(392px, 96vw);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 18px;
+  background: rgba(252, 244, 228, 0.92);
+  border: 2px solid #C89652;
+  box-shadow: 0 5px 14px rgba(48, 28, 14, 0.28);
+}
+
+html[data-theme='dark'] .counter-action-strip {
+  background: rgba(38, 30, 27, 0.92);
+  border-color: #9C723C;
+}
+
+.active-recipe-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  background: transparent;
+  border: none;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.active-recipe-pill img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 3px rgba(58, 34, 18, 0.24));
+}
+
+.active-recipe-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 3px;
+}
+
+.active-recipe-name {
+  font-family: Georgia, serif;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shape-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shape-track {
+  width: 86px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(120, 74, 38, 0.2);
+  overflow: hidden;
+}
+
+.shape-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #D98A32, #F4C44E);
+  border-radius: 999px;
+  transition: width 0.12s ease;
+}
+
+.shape-hint-text {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+/* Nano Banana Caramelized Wood Primary CTA Button */
+.craft-btn-pri {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 6px 16px;
+  background-image: url('/assets/ui/btn_wood_primary.png');
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-color: transparent;
+  border: none;
+  cursor: pointer;
+  font-family: Georgia, serif;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #FFF7E4;
+  text-shadow: 0 1.5px 0 #4B2810;
+  white-space: nowrap;
+  transition: transform 0.1s ease;
+}
+
+.craft-btn-pri:active {
+  transform: scale(0.94);
+}
+
+.craft-btn-pri:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+/* Nano Banana Stitched Parchment Secondary Button */
+.craft-btn-sec {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 6px 14px;
+  background-image: url('/assets/ui/btn_parchment_sec.png');
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-color: transparent;
+  border: none;
+  cursor: pointer;
+  font-family: Georgia, serif;
+  font-size: 12px;
+  font-weight: 800;
+  color: #4A2B16;
+  white-space: nowrap;
+  transition: transform 0.1s ease;
+}
+
+.craft-btn-sec:active {
+  transform: scale(0.95);
+}
+
+/* Nano Banana Carved Walnut Bottom Navigation Dock */
+.bottom-wood-dock {
+  pointer-events: auto;
+  width: min(410px, 98vw);
+  height: 70px;
+  padding: 6px 16px 8px;
+  background-image: url('/assets/ui/bottom_wood_dock.png');
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  gap: 4px;
+  filter: drop-shadow(0 6px 12px rgba(32, 16, 6, 0.45));
+}
+
+.dock-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.dock-item:active {
+  transform: scale(0.9);
+}
+
+.dock-item img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+}
+
+.dock-item span {
+  font-family: Georgia, serif;
+  font-size: 10px;
+  font-weight: 800;
+  color: #FBE9C4;
+  text-shadow: 0 1px 2px #361A08;
+}
+
+.dock-dot {
+  position: absolute;
+  top: 0;
+  right: 12px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #FF4A32;
+  border: 1.5px solid #FFE8AF;
+}
+
+/* ==================== FLOATING CALLOUTS (CUSTOM LETTERED COIN/PERFECT POPS) ==================== */
+.callout-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 250;
+}
+
+.floating-callout {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  animation: calloutRise 1.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.floating-callout-main {
+  font-family: Georgia, serif;
+  font-weight: 900;
+  font-size: 19px;
+  letter-spacing: 0.03em;
+  color: #FFE47A;
+  text-shadow: 0 2px 0 #5C2F0E, 0 4px 10px rgba(32, 16, 6, 0.65);
+  white-space: nowrap;
+}
+
+.floating-callout.tone-warn .floating-callout-main {
+  color: #FF8E72;
+}
+
+.floating-callout-sub {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #FFF8EA;
+  background: rgba(62, 34, 15, 0.84);
+  border: 1px solid #E5B24C;
+  border-radius: 999px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+@keyframes calloutRise {
+  0%   { opacity: 0; transform: translate(-50%, -20%) scale(0.72); }
+  16%  { opacity: 1; transform: translate(-50%, -55%) scale(1.06); }
+  75%  { opacity: 1; transform: translate(-50%, -95%) scale(1.0); }
+  100% { opacity: 0; transform: translate(-50%, -130%) scale(0.95); }
+}
+
+/* ==================== BESPOKE PARCHMENT & WALNUT MODALS ==================== */
+#modal-root {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  pointer-events: none;
+}
+
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: var(--modal-backdrop);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(14px + var(--safe-top)) 14px calc(var(--banner-height) + var(--safe-bottom) + 14px);
+  pointer-events: auto;
+}
+
+.bakery-modal {
+  width: min(420px, 95vw);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--parchment-bg);
+  border: 3px solid var(--parchment-border);
+  border-radius: 22px;
+  box-shadow: var(--card-shadow), inset 0 0 0 2px rgba(255, 240, 200, 0.25);
+  overflow: hidden;
+}
+
+.modal-header-wood {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  background: linear-gradient(180deg, #7D4B26, #532E15);
+  border-bottom: 2.5px solid #D9A441;
+}
+
+.modal-header-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+}
+
+.modal-header-title img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+.modal-close-seal {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background-image: url('/assets/ui/wax_seal_badge.png');
+  background-size: 100% 100%;
+  border: none;
+  background-color: transparent;
+  color: #FFF7E4;
+  font-weight: 900;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.modal-tabs {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  padding: 8px 12px;
+  background: var(--parchment-alt);
+  border-bottom: 1.5px solid rgba(196, 151, 98, 0.45);
+}
+
+.modal-tab-btn {
+  padding: 6px 6px;
+  border-radius: 10px;
+  border: 1.5px solid var(--parchment-border);
+  background: var(--parchment-bg);
+  color: var(--ink-secondary);
+  font-family: Georgia, serif;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.modal-tab-btn.active {
+  background: linear-gradient(180deg, #B56925, #7B4115);
+  color: #FFF7E4;
+  border-color: #F2C864;
+}
+
+.modal-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Recipe / Upgrade / Branch / Contract Craft Cards */
+.craft-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--parchment-alt);
+  border: 1.5px solid var(--parchment-border);
+}
+
+.craft-card.highlighted {
+  border-color: #E3A733;
+  box-shadow: 0 0 0 1.5px rgba(227, 167, 51, 0.4);
+}
+
+.craft-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.craft-card-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: #FFF9EE;
+  border: 1.5px solid #D4A96A;
+  padding: 4px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.craft-card-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.craft-card-title {
+  font-family: Georgia, serif;
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--ink-primary);
+}
+
+.craft-card-sub {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent-crust);
+}
+
+.craft-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stars-row {
+  color: #D9961E;
+  font-size: 13px;
+  letter-spacing: 1px;
+}
+
+.progress-bar-wrap {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(110, 74, 47, 0.22);
+  overflow: hidden;
+}
+
+.progress-bar-inner {
+  height: 100%;
+  background: linear-gradient(90deg, #D98B2B, #F4C44E);
+  border-radius: 999px;
+}
+
+/* 7-Day Daily Rewards Grid */
+.daily-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.daily-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 8px 5px;
+  border-radius: 14px;
+  border: 1.5px solid var(--parchment-border);
+  background: var(--parchment-alt);
+  gap: 3px;
+}
+
+.daily-cell.day-7 {
+  grid-column: span 2;
+}
+
+.daily-cell.is-current {
+  border-color: #E3A733;
+  background: rgba(244, 196, 78, 0.22);
+}
+
+.daily-cell.is-claimed {
+  opacity: 0.55;
+}
+
+.daily-cell img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+/* Settings Toggle Row */
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--parchment-alt);
+  border: 1.5px solid var(--parchment-border);
+}
+
+.setting-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.setting-left img {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+.toggle-pill {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1.5px solid #C89652;
+  background: #6F4526;
+  color: #FFF7E4;
+  font-weight: 800;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.toggle-pill.off {
+  background: rgba(110, 74, 47, 0.25);
+  color: var(--ink-secondary);
+}
+
+/* Onboarding Stepper */
+.onboarding-hero-img {
+  width: 112px;
+  height: 112px;
+  object-fit: contain;
+  align-self: center;
+  filter: drop-shadow(0 6px 12px rgba(74, 43, 22, 0.28));
+}
+
+.onboarding-dots {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+}
+
+.onboarding-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(110, 74, 47, 0.28);
+}
+
+.onboarding-dot.active {
+  width: 24px;
+  border-radius: 999px;
+  background: #C97622;
+}
+
+/* Safe-Area AdMob Banner Reserve Slot (Never covers gameplay or native Android nav bar) */
+#ad-banner-slot {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--safe-bottom);
+  height: var(--banner-height);
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(56, 33, 17, 0.92);
+  border-top: 1.5px solid #C9964C;
+}
+
+#ad-banner-slot.ads-removed {
+  display: none;
+  height: 0;
+}
+
+.ad-slot-placeholder {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #F4DCAA;
+}
+
+/* Rewarded Ad Preview Simulation Modal */
+.reward-sim-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(20, 12, 8, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.reward-sim-card {
+  width: min(360px, 92vw);
+  padding: 18px;
+  border-radius: 20px;
+  background: var(--parchment-bg);
+  border: 2.5px solid #D9A441;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reward-sim-badge {
+  align-self: flex-start;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #4E8A38;
+  color: #FFFDF5;
+}
+
+.reward-sim-card h3 {
+  margin: 0;
+  font-family: Georgia, serif;
+  color: var(--ink-primary);
+}
+
+.reward-sim-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 1-Finger Drag Gesture Cue Over Marble Counter (First bake guidance) */
+.gesture-coach {
+  position: fixed;
+  left: 50%;
+  bottom: calc(166px + var(--banner-height) + var(--safe-bottom));
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 120;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(62, 34, 15, 0.86);
+  border: 1.5px solid #F2C452;
+  color: #FFF6DF;
+  font-family: Georgia, serif;
+  font-size: 12px;
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgba(32, 16, 6, 0.4);
+  animation: coachFloat 1.4s ease-in-out infinite alternate;
+  white-space: nowrap;
+}
+
+@keyframes coachFloat {
+  from { transform: translate(-50%, 0); }
+  to   { transform: translate(-50%, -6px); }
+}

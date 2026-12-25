@@ -1,0 +1,1167 @@
+import { RECIPES, RECIPE_MAP, TIER_NAMES } from '../data/recipes';
+import { ACHIEVEMENTS, BRANCHES, DAILY_REWARDS, STATION_UPGRADES } from '../data/progression';
+import {
+  formatCoins,
+  type DaySummaryReport,
+  type FloatingCallout,
+  type GameController,
+  type OfflineEarningsReport,
+} from '../game/GameController';
+import type { RecipeTier } from '../game/types';
+import { asmrAudio } from '../audio/asmrAudio';
+import { adMobService } from '../services/admob';
+import {
+  purchaseRemoveAdsIap,
+  REMOVE_ADS_PRICE_LABEL,
+  requestPlayStoreReview,
+  restorePurchasesIap,
+  shareBakeryGame,
+} from '../services/nativeBridge';
+
+type ModalKind =
+  | null
+  | 'recipes'
+  | 'upgrades'
+  | 'branches'
+  | 'contracts'
+  | 'shop'
+  | 'daily'
+  | 'achievements'
+  | 'settings'
+  | 'about'
+  | 'privacy'
+  | 'onboarding'
+  | 'offline'
+  | 'day_summary';
+
+export class HudController {
+  private hudRoot: HTMLElement;
+  private modalRoot: HTMLElement;
+  private calloutLayer: HTMLElement;
+  private game: GameController;
+
+  private activeModal: ModalKind = null;
+  private recipeTierTab: RecipeTier = 1;
+  private onboardingStep = 0;
+  private pendingOffline: OfflineEarningsReport | null = null;
+  private pendingDaySummary: DaySummaryReport | null = null;
+  private toastMessage = '';
+  private toastTimer = 0;
+
+  // Live DOM refs updated smoothly at 30 Hz without re-rendering full HUD
+  private dialNeedleEl: HTMLImageElement | null = null;
+  private dialBtnEl: HTMLButtonElement | null = null;
+  private dialStatusEl: HTMLElement | null = null;
+  private shapeFillEl: HTMLElement | null = null;
+  private rushMiniFillEl: HTMLElement | null = null;
+
+  constructor(hudRoot: HTMLElement, modalRoot: HTMLElement, game: GameController) {
+    this.hudRoot = hudRoot;
+    this.modalRoot = modalRoot;
+    this.game = game;
+
+    this.calloutLayer = document.createElement('div');
+    this.calloutLayer.className = 'callout-layer';
+    document.body.appendChild(this.calloutLayer);
+  }
+
+  public showOnboardingIfNeeded(): void {
+    if (!this.game.save.onboardingDone && !this.activeModal) {
+      this.onboardingStep = 0;
+      this.openModal('onboarding');
+    }
+  }
+
+  public showOfflineModal(report: OfflineEarningsReport): void {
+    this.pendingOffline = report;
+    this.openModal('offline');
+  }
+
+  public showDaySummaryModal(report: DaySummaryReport): void {
+    this.pendingDaySummary = report;
+    this.openModal('day_summary');
+  }
+
+  public openModal(kind: ModalKind): void {
+    this.activeModal = kind;
+    this.renderModal();
+  }
+
+  public closeModal(): void {
+    asmrAudio.playUiWoodTap();
+    this.activeModal = null;
+    this.renderModal();
+  }
+
+  public showCallout(c: FloatingCallout, screenPos?: { x: number; y: number }): void {
+    const el = document.createElement('div');
+    el.className = `floating-callout tone-${c.tone}`;
+    let x = window.innerWidth * 0.5;
+    let y = window.innerHeight * 0.42;
+    if (screenPos) {
+      x = Math.max(115, Math.min(window.innerWidth - 115, screenPos.x));
+      y = Math.max(115, Math.min(window.innerHeight - 195, screenPos.y));
+    } else if (c.anchor === 'top') {
+      y = 148;
+    }
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.innerHTML = `
+      <div class="floating-callout-main">${c.text}</div>
+      ${c.subtext ? `<div class="floating-callout-sub">${c.subtext}</div>` : ''}
+    `;
+    this.calloutLayer.appendChild(el);
+    window.setTimeout(() => el.remove(), 1400);
+  }
+
+  private flashNotice(msg: string): void {
+    this.toastMessage = msg;
+    window.clearTimeout(this.toastTimer);
+    this.showCallout({ id: Date.now(), text: msg, tone: 'gold', anchor: 'top' });
+    this.toastTimer = window.setTimeout(() => {
+      this.toastMessage = '';
+    }, 2400);
+  }
+
+  /** Fast live needle + progress update (runs every animation frame without DOM thrash) */
+  public updateLiveGauges(): void {
+    if (!this.game.save) return;
+    const activeDecks = this.game.getActiveDeckCount();
+    const busy = this.game.ovenDecks.slice(0, activeDecks).filter((d) => d.state !== 'empty');
+
+    // Pick primary oven deck to display on the embossed brass Oven-Timer Dial
+    let primary = busy[0] || null;
+    if (busy.length > 1) {
+      primary = [...busy].sort((a, b) => b.progress - a.progress)[0];
+    }
+
+    if (this.dialNeedleEl && this.dialBtnEl && this.dialStatusEl) {
+      if (!primary) {
+        this.dialNeedleEl.style.transform = 'rotate(-125deg)';
+        this.dialBtnEl.classList.remove('in-sweet-spot', 'is-burned');
+        this.dialStatusEl.textContent = 'OVEN READY';
+      } else {
+        // Align dial sweet spot (1 o'clock to 3 o'clock = +32deg to +92deg) cleanly with sweetStart..sweetEnd!
+        const deg = -125 + Math.min(1.32, primary.progress) * 198;
+        this.dialNeedleEl.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+
+        const inSweet = primary.progress >= primary.sweetStart && primary.progress <= primary.sweetEnd;
+        const burned = primary.state === 'burned' || primary.progress > primary.sweetEnd + 0.14;
+        this.dialBtnEl.classList.toggle('in-sweet-spot', inSweet);
+        this.dialBtnEl.classList.toggle('is-burned', burned);
+        if (burned) {
+          this.dialStatusEl.textContent = 'CLEAR CHAR!';
+        } else if (inSweet) {
+          this.dialStatusEl.textContent = 'PULL GOLDEN!';
+        } else {
+          this.dialStatusEl.textContent = `RISING ${Math.min(99, Math.round(primary.progress * 100))}%`;
+        }
+      }
+    }
+
+    if (this.shapeFillEl) {
+      this.shapeFillEl.style.width = `${Math.round(this.game.doughShapeProgress * 100)}%`;
+    }
+    if (this.rushMiniFillEl) {
+      this.rushMiniFillEl.style.width = `${Math.round(this.game.rushMeter)}%`;
+    }
+  }
+
+  public renderHud(): void {
+    const s = this.game.save;
+    if (!s) return;
+
+    const branch = this.game.getCurrentBranch();
+    const activeRecipe = RECIPE_MAP[s.activeRecipeId] || RECIPES[0];
+    const dailyReady = this.game.canClaimDailyReward();
+    const achUnclaimed = this.game.getUnclaimedAchievementCount();
+    const readyContracts = s.contracts.filter((c) => c.completed && !c.claimed).length;
+    const activeDecks = this.game.getActiveDeckCount();
+    const busyCount = this.game.ovenDecks.slice(0, activeDecks).filter((d) => d.state !== 'empty').length;
+
+    // Smart primary action button on foreground bar
+    let ctaLabel = 'Score Dough';
+    let ctaAction = 'shape';
+    const anyInSweet = this.game.ovenDecks
+      .slice(0, activeDecks)
+      .some((d) => d.state === 'baking' && d.progress >= d.sweetStart && d.progress <= d.sweetEnd);
+    const anyBurned = this.game.ovenDecks.slice(0, activeDecks).some((d) => d.state === 'burned');
+
+    if (anyInSweet) {
+      ctaLabel = 'Pull Golden!';
+      ctaAction = 'pull';
+    } else if (anyBurned) {
+      ctaLabel = 'Clear Oven';
+      ctaAction = 'pull';
+    } else if (this.game.doughShapeProgress >= 0.95 && this.game.findFirstEmptyDeck() !== -1) {
+      ctaLabel = 'Slide In Oven';
+      ctaAction = 'slide';
+    } else if (this.game.showcase.length > 0 && this.game.orders.length > 0 && busyCount >= activeDecks) {
+      ctaLabel = 'Wrap & Serve';
+      ctaAction = 'serve';
+    } else {
+      ctaLabel = this.game.doughShapeProgress > 0.05 ? 'Keep Scoring' : 'Knead & Score';
+      ctaAction = 'shape';
+    }
+
+    const showCoach =
+      s.onboardingDone &&
+      !this.activeModal &&
+      s.stats.totalBaked === 0 &&
+      busyCount === 0 &&
+      this.game.doughShapeProgress < 0.95;
+
+    const ordersHtml = this.game.orders
+      .map((o) => {
+        const r = RECIPE_MAP[o.recipeId] || RECIPES[0];
+        const canServe = this.game.showcase.length > 0;
+        const exactMatch = this.game.showcase.some((it) => it.recipeId === o.recipeId);
+        return `
+          <button class="order-ticket ${o.isVanOrder ? 'van-ticket' : ''} ${canServe && exactMatch ? 'ready-pulse' : ''} ${!canServe ? 'disabled-ticket' : ''}" data-order-id="${o.id}">
+            <span class="order-ticket-tag">${o.isVanOrder ? 'EXPRESS VAN' : 'ORDER TRAY'}</span>
+            <img class="order-pastry-img" src="./assets/icons/pastries/${r.id}.png" alt="${r.name}" />
+            <span class="order-ticket-qty">${o.delivered}/${o.quantity} · +${formatCoins(o.rewardBonus)}</span>
+            <span class="order-ticket-cta">${canServe ? 'Wrap Box' : 'Bake Now'}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    const deckChipsHtml = this.game.ovenDecks
+      .slice(0, activeDecks)
+      .map((d) => {
+        const cls =
+          d.state === 'burned'
+            ? 'burned'
+            : d.state === 'baking' && d.progress >= d.sweetStart && d.progress <= d.sweetEnd
+              ? 'sweet'
+              : d.state === 'baking'
+                ? 'baking'
+                : '';
+        return `<button class="deck-chip ${cls}" data-deck="${d.deckIndex}" title="Oven Deck ${d.deckIndex + 1}">${d.deckIndex + 1}</button>`;
+      })
+      .join('');
+
+    const rushBannerHtml =
+      this.game.rushSecondsLeft > 0
+        ? `<div class="rush-banner-wrap"><span class="rush-banner-text">MORNING SUN RUSH · ${this.game.getRushMultiplier()}x · ${Math.ceil(this.game.rushSecondsLeft)}s</span></div>`
+        : '';
+
+    this.hudRoot.innerHTML = `
+      <div class="hud-top-bar">
+        <div class="hud-top-row">
+          <button class="branch-plaque" data-open="branches">
+            <img class="plaque-icon" src="./assets/icons/ui/branches.png" alt="Branch" />
+            <div class="branch-plaque-text">
+              <span class="branch-plaque-name artisan-display">${branch.name}</span>
+              <span class="branch-plaque-meta">Day ${s.stats.dayNumber} · ${branch.prestigeMultiplier}x · Showcase ${this.game.showcase.length}/${this.game.getShowcaseCapacity()}</span>
+            </div>
+          </button>
+
+          <div class="currency-stack">
+            <button class="brass-pill" data-open="shop" title="Artisan Coins">
+              <img src="./assets/icons/ui/coin.png" alt="Coins" />
+              <span class="artisan-num">${formatCoins(s.coins)}</span>
+            </button>
+            <button class="brass-pill compact" data-open="achievements" title="Mastery Stars">
+              <img src="./assets/icons/ui/star.png" alt="Stars" />
+              <span class="artisan-num">${s.stars}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="hud-quick-row">
+          <div></div>
+          <div class="quick-stamps">
+            <button class="stamp-btn" data-open="daily" title="Daily Rewards">
+              <img src="./assets/icons/ui/daily_gift.png" alt="Daily Rewards" />
+              ${dailyReady ? `<span class="stamp-badge">!</span>` : ''}
+            </button>
+            <button class="stamp-btn" data-open="achievements" title="Achievements">
+              <img src="./assets/icons/ui/achievements.png" alt="Achievements" />
+              ${achUnclaimed > 0 ? `<span class="stamp-badge">${achUnclaimed}</span>` : ''}
+            </button>
+            <button class="stamp-btn" data-action="toggle-theme" title="Toggle Light / Dark Bakery Theme">
+              <img src="./assets/icons/ui/theme_toggle.png" alt="Theme" />
+            </button>
+            <button class="stamp-btn" data-open="settings" title="Settings">
+              <img src="./assets/icons/ui/settings.png" alt="Settings" />
+            </button>
+          </div>
+        </div>
+        ${rushBannerHtml}
+      </div>
+
+      <div class="hud-mid-stage">
+        <div class="orders-rail">${ordersHtml}</div>
+
+        <div class="oven-dial-column">
+          <button class="oven-dial-widget" id="hud-oven-dial" data-action="pull-oven" title="Tap in Golden-Crust Sweet Spot">
+            <img class="oven-dial-needle" id="hud-oven-needle" src="./assets/ui/oven_timer_needle.png" alt="Oven Timer Needle" />
+            <span class="oven-dial-status" id="hud-oven-status">OVEN READY</span>
+          </button>
+          <div class="oven-decks-strip">${deckChipsHtml}</div>
+          <div class="rush-mini-gauge" data-open="contracts" title="Morning Sun Rush Meter">
+            <div class="rush-mini-label">
+              <span>${this.game.comboCount > 0 ? `${this.game.comboCount}x COMBO` : 'SUN RUSH'}</span>
+              <span>${Math.round(this.game.rushMeter)}%</span>
+            </div>
+            <div class="rush-mini-track">
+              <div class="rush-mini-fill" id="hud-rush-fill" style="width:${Math.round(this.game.rushMeter)}%"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-bottom-cluster">
+        <div class="counter-action-strip">
+          <button class="active-recipe-pill" data-open="recipes">
+            <img src="./assets/icons/pastries/${activeRecipe.id}.png" alt="${activeRecipe.name}" />
+            <div class="active-recipe-meta">
+              <span class="active-recipe-name">${activeRecipe.name}</span>
+              <div class="shape-progress-row">
+                <div class="shape-track">
+                  <div class="shape-fill" id="hud-shape-fill" style="width:${Math.round(this.game.doughShapeProgress * 100)}%"></div>
+                </div>
+                <span class="shape-hint-text">${busyCount}/${activeDecks} Oven</span>
+              </div>
+            </div>
+          </button>
+          <button class="craft-btn-pri" data-cta="${ctaAction}">${ctaLabel}</button>
+        </div>
+
+        <nav class="bottom-wood-dock" aria-label="Bakery Stations Navigation">
+          <button class="dock-item" data-open="recipes">
+            <img src="./assets/icons/ui/recipes.png" alt="Recipes" />
+            <span>Recipes</span>
+          </button>
+          <button class="dock-item" data-open="upgrades">
+            <img src="./assets/icons/ui/upgrades.png" alt="Stations" />
+            <span>Stations</span>
+          </button>
+          <button class="dock-item" data-open="branches">
+            <img src="./assets/icons/ui/branches.png" alt="Branches" />
+            <span>Branches</span>
+          </button>
+          <button class="dock-item" data-open="contracts">
+            <img src="./assets/icons/ui/contracts.png" alt="Contracts" />
+            <span>Contracts</span>
+            ${readyContracts > 0 ? `<span class="dock-dot"></span>` : ''}
+          </button>
+          <button class="dock-item" data-open="shop">
+            <img src="./assets/icons/ui/vip_remove_ads.png" alt="VIP Shop" />
+            <span>${s.removeAdsPurchased ? 'VIP' : 'No Ads'}</span>
+          </button>
+        </nav>
+      </div>
+      ${showCoach ? `<div class="gesture-coach">Drag 1 Finger Across Dough on Marble Slab to Score!</div>` : ''}
+    `;
+
+    // Cache live gauge DOM handles
+    this.dialNeedleEl = this.hudRoot.querySelector('#hud-oven-needle');
+    this.dialBtnEl = this.hudRoot.querySelector('#hud-oven-dial');
+    this.dialStatusEl = this.hudRoot.querySelector('#hud-oven-status');
+    this.shapeFillEl = this.hudRoot.querySelector('#hud-shape-fill');
+    this.rushMiniFillEl = this.hudRoot.querySelector('#hud-rush-fill');
+
+    this.wireHudListeners();
+    this.updateLiveGauges();
+
+    if (this.activeModal) {
+      this.renderModal();
+    }
+  }
+
+  private wireHudListeners(): void {
+    this.hudRoot.querySelectorAll<HTMLElement>('[data-open]').forEach((el) => {
+      el.addEventListener('click', () => {
+        asmrAudio.unlock();
+        asmrAudio.playUiWoodTap();
+        this.openModal(el.dataset.open as ModalKind);
+      });
+    });
+
+    this.hudRoot.querySelector('[data-action="toggle-theme"]')?.addEventListener('click', () => {
+      asmrAudio.unlock();
+      asmrAudio.playUiWoodTap();
+      const next = this.game.save.settings.theme === 'light' ? 'dark' : 'light';
+      this.game.setTheme(next);
+    });
+
+    this.hudRoot.querySelector('[data-action="pull-oven"]')?.addEventListener('click', () => {
+      asmrAudio.unlock();
+      this.game.pullFromOven(-1);
+    });
+
+    this.hudRoot.querySelectorAll<HTMLElement>('[data-deck]').forEach((el) => {
+      el.addEventListener('click', () => {
+        asmrAudio.unlock();
+        this.game.pullFromOven(Number(el.dataset.deck));
+      });
+    });
+
+    this.hudRoot.querySelectorAll<HTMLElement>('[data-order-id]').forEach((el) => {
+      el.addEventListener('click', () => {
+        asmrAudio.unlock();
+        this.game.dispatchOrder(el.dataset.orderId);
+      });
+    });
+
+    this.hudRoot.querySelector<HTMLElement>('[data-cta]')?.addEventListener('click', (e) => {
+      asmrAudio.unlock();
+      const act = (e.currentTarget as HTMLElement).dataset.cta;
+      if (act === 'pull') this.game.pullFromOven(-1);
+      else if (act === 'slide') this.game.slideDoughIntoOven();
+      else if (act === 'serve') this.game.dispatchOrder();
+      else this.game.onDoughDrag(0.38);
+    });
+  }
+
+  // ==================== ALL BESPOKE ARTISAN MODALS ====================
+
+  private renderModal(): void {
+    if (!this.activeModal) {
+      this.modalRoot.innerHTML = '';
+      return;
+    }
+
+    let html = '';
+    switch (this.activeModal) {
+      case 'recipes':
+        html = this.buildRecipesModal();
+        break;
+      case 'upgrades':
+        html = this.buildUpgradesModal();
+        break;
+      case 'branches':
+        html = this.buildBranchesModal();
+        break;
+      case 'contracts':
+        html = this.buildContractsModal();
+        break;
+      case 'shop':
+        html = this.buildShopModal();
+        break;
+      case 'daily':
+        html = this.buildDailyModal();
+        break;
+      case 'achievements':
+        html = this.buildAchievementsModal();
+        break;
+      case 'settings':
+        html = this.buildSettingsModal();
+        break;
+      case 'about':
+        html = this.buildAboutModal();
+        break;
+      case 'privacy':
+        html = this.buildPrivacyModal();
+        break;
+      case 'onboarding':
+        html = this.buildOnboardingModal();
+        break;
+      case 'offline':
+        html = this.buildOfflineModal();
+        break;
+      case 'day_summary':
+        html = this.buildDaySummaryModal();
+        break;
+    }
+
+    this.modalRoot.innerHTML = `<div class="modal-backdrop" id="modal-backdrop">${html}</div>`;
+    this.wireModalListeners();
+  }
+
+  private wrapModal(title: string, icon: string, bodyHtml: string, tabsHtml = '', allowClose = true): string {
+    return `
+      <div class="bakery-modal" role="dialog" aria-modal="true">
+        <div class="modal-header-wood">
+          <div class="modal-header-title artisan-display">
+            <img src="./assets/icons/ui/${icon}.png" alt="" />
+            <span>${title}</span>
+          </div>
+          ${allowClose ? `<button class="modal-close-seal" data-close-modal="1" aria-label="Close">✕</button>` : ''}
+        </div>
+        ${tabsHtml}
+        <div class="modal-body">${bodyHtml}</div>
+      </div>
+    `;
+  }
+
+  private buildRecipesModal(): string {
+    const s = this.game.save;
+    const tiers: RecipeTier[] = [1, 2, 3, 4, 5, 6];
+    const tabsHtml = `
+      <div class="modal-tabs">
+        ${tiers
+          .map(
+            (t) =>
+              `<button class="modal-tab-btn ${this.recipeTierTab === t ? 'active' : ''}" data-tier-tab="${t}">T${t} · ${TIER_NAMES[t].split(' ')[0]}</button>`
+          )
+          .join('')}
+      </div>
+    `;
+
+    const list = RECIPES.filter((r) => r.tier === this.recipeTierTab);
+    const cards = list
+      .map((r) => {
+        const unlocked = s.unlockedRecipes.includes(r.id);
+        const active = s.activeRecipeId === r.id;
+        const stars = this.game.getRecipeMasteryStars(r.id);
+        const starStr = '★'.repeat(stars) + '☆'.repeat(5 - stars);
+        const branchOk = s.unlockedBranches.includes(r.branchReq);
+        const reqBranch = BRANCHES[r.branchReq];
+
+        return `
+          <div class="craft-card ${active ? 'highlighted' : ''}">
+            <div class="craft-card-top">
+              <img class="craft-card-icon" src="./assets/icons/pastries/${r.id}.png" alt="${r.name}" />
+              <div class="craft-card-info">
+                <span class="craft-card-title">${r.name}</span>
+                <span class="craft-card-sub">Base ${formatCoins(r.basePrice)} Coins · ${r.bakeSeconds.toFixed(1)}s Bake</span>
+                <span class="stars-row" title="Recipe Mastery">${starStr}</span>
+              </div>
+            </div>
+            <p class="justified-copy" style="margin:0">${r.lore}</p>
+            <div class="craft-card-actions">
+              <span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">100% Halal Artisan Recipe</span>
+              ${
+                active
+                  ? `<button class="craft-btn-sec" disabled>Currently Baking</button>`
+                  : unlocked
+                    ? `<button class="craft-btn-pri" data-select-recipe="${r.id}">Bake This</button>`
+                    : !branchOk
+                      ? `<button class="craft-btn-sec" disabled>Needs ${reqBranch.name}</button>`
+                      : `<button class="craft-btn-pri" data-select-recipe="${r.id}" ${s.coins < r.unlockCost ? 'disabled' : ''}>Unlock · ${formatCoins(r.unlockCost)}</button>`
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return this.wrapModal(`Artisan Ledger (${s.unlockedRecipes.length}/60)`, 'recipes', cards, tabsHtml);
+  }
+
+  private buildUpgradesModal(): string {
+    const s = this.game.save;
+    const cards = STATION_UPGRADES.map((u) => {
+      const lvl = s.upgrades[u.id];
+      const maxed = lvl >= u.maxLevel;
+      const cost = this.game.getUpgradeCost(u.id);
+      return `
+        <div class="craft-card">
+          <div class="craft-card-top">
+            <img class="craft-card-icon" src="${u.icon}" alt="${u.name}" />
+            <div class="craft-card-info">
+              <span class="craft-card-title">${u.name} (Lv.${lvl}/${u.maxLevel})</span>
+              <span class="craft-card-sub">${u.effectLabel(lvl)}</span>
+            </div>
+          </div>
+          <p class="justified-copy" style="margin:0">${u.lore}</p>
+          <div class="craft-card-actions">
+            ${
+              u.id === 'stone_oven' && !maxed
+                ? `<button class="craft-btn-sec" data-reward-action="free-oven-upgrade">Free Express (Ad)</button>`
+                : `<span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">${u.shortDesc}</span>`
+            }
+            ${
+              maxed
+                ? `<button class="craft-btn-sec" disabled>Master Level</button>`
+                : `<button class="craft-btn-pri" data-buy-upgrade="${u.id}" ${s.coins < cost ? 'disabled' : ''}>Upgrade · ${formatCoins(cost)}</button>`
+            }
+          </div>
+        </div>
+      `;
+    }).join('');
+    return this.wrapModal('Bakery Station Upgrades', 'upgrades', cards);
+  }
+
+  private buildBranchesModal(): string {
+    const s = this.game.save;
+    const mastered = this.game.getMasteredRecipeCount();
+    const cards = BRANCHES.map((b) => {
+      const owned = s.unlockedBranches.includes(b.index);
+      const active = s.currentBranchIndex === b.index;
+      const spec = RECIPE_MAP[b.specialtyRecipeId];
+      const canUnlock = s.coins >= b.unlockCoins && mastered >= b.unlockMastered;
+      return `
+        <div class="craft-card ${active ? 'highlighted' : ''}">
+          <div class="craft-card-top">
+            <img class="craft-card-icon" src="./assets/icons/pastries/${b.specialtyRecipeId}.png" alt="${b.name}" />
+            <div class="craft-card-info">
+              <span class="craft-card-title">${b.name}</span>
+              <span class="craft-card-sub">${b.prestigeMultiplier}x Prestige · Specialty: ${spec?.name || ''}</span>
+            </div>
+          </div>
+          <p class="justified-copy" style="margin:0">${b.lore}</p>
+          <div class="craft-card-actions">
+            <span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">${
+              owned ? b.subtitle : `Requires ${b.unlockMastered} Mastered Recipes (${mastered}/${b.unlockMastered})`
+            }</span>
+            ${
+              active
+                ? `<button class="craft-btn-sec" disabled>Active Branch</button>`
+                : owned
+                  ? `<button class="craft-btn-pri" data-switch-branch="${b.index}">Visit Branch</button>`
+                  : `<button class="craft-btn-pri" data-switch-branch="${b.index}" ${!canUnlock ? 'disabled' : ''}>Open · ${formatCoins(b.unlockCoins)}</button>`
+            }
+          </div>
+        </div>
+      `;
+    }).join('');
+    return this.wrapModal('Franchise Bakery Branches', 'branches', cards);
+  }
+
+  private buildContractsModal(): string {
+    const s = this.game.save;
+    const rushCard = `
+      <div class="craft-card highlighted">
+        <div class="craft-card-top">
+          <img class="craft-card-icon" src="./assets/icons/ui/star.png" alt="Morning Sun Rush" />
+          <div class="craft-card-info">
+            <span class="craft-card-title">Morning Sun Rush Boost</span>
+            <span class="craft-card-sub">Tokens Owned: ${s.rushBoostTokens} · Zero-Burn Golden Crumb Multiplier</span>
+          </div>
+        </div>
+        <div class="craft-card-actions">
+          <button class="craft-btn-sec" data-reward-action="rush-boost">Instant Rush (Ad)</button>
+          <button class="craft-btn-pri" data-use-rush-token="1" ${s.rushBoostTokens <= 0 ? 'disabled' : ''}>Use Token (${s.rushBoostTokens})</button>
+        </div>
+      </div>
+    `;
+
+    const contractCards = s.contracts
+      .map((c) => {
+        const r = RECIPE_MAP[c.recipeId] || RECIPES[0];
+        const pct = Math.min(100, Math.round((c.progress / c.requiredCount) * 100));
+        return `
+          <div class="craft-card ${c.completed && !c.claimed ? 'highlighted' : ''}">
+            <div class="craft-card-top">
+              <img class="craft-card-icon" src="./assets/icons/pastries/${r.id}.png" alt="${r.name}" />
+              <div class="craft-card-info">
+                <span class="craft-card-title">${c.title}</span>
+                <span class="craft-card-sub">${c.requirePerfect ? 'Perfect Golden-Crust' : 'Any Quality'} ${r.name} (${c.progress}/${c.requiredCount})</span>
+              </div>
+            </div>
+            <div class="progress-bar-wrap"><div class="progress-bar-inner" style="width:${pct}%"></div></div>
+            <div class="craft-card-actions">
+              <span style="font-size:11.5px;font-weight:800;color:var(--accent-crust)">Reward: ${formatCoins(c.rewardCoins)} Coins + ${c.rewardStars} Stars</span>
+              ${
+                c.claimed
+                  ? `<button class="craft-btn-sec" disabled>Claimed Today</button>`
+                  : c.completed
+                    ? `<button class="craft-btn-pri" data-claim-contract="${c.id}">Claim Reward</button>`
+                    : `<button class="craft-btn-sec" data-select-recipe="${r.id}">Bake Recipe</button>`
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    return this.wrapModal('VIP Contracts & Challenges', 'contracts', rushCard + contractCards);
+  }
+
+  private buildShopModal(): string {
+    const s = this.game.save;
+    const body = `
+      <div class="craft-card highlighted">
+        <div class="craft-card-top">
+          <img class="craft-card-icon" src="./assets/icons/ui/vip_remove_ads.png" alt="Remove Ads" />
+          <div class="craft-card-info">
+            <span class="craft-card-title">Remove Ads Forever</span>
+            <span class="craft-card-sub">One-Time Non-Consumable · ${REMOVE_ADS_PRICE_LABEL}</span>
+          </div>
+        </div>
+        <p class="justified-copy" style="margin:0">
+          Permanently removes all bottom banner ads and natural-break interstitial ads across every bakery branch, while keeping optional rewarded boosts available whenever you choose. Supports automatic restoration on reinstall via Google Play Billing.
+        </p>
+        <div class="craft-card-actions">
+          <button class="craft-btn-sec" data-iap-action="restore">Restore Purchases</button>
+          ${
+            s.removeAdsPurchased
+              ? `<button class="craft-btn-sec" disabled>Owned & Active</button>`
+              : `<button class="craft-btn-pri" data-iap-action="buy">Buy · ${REMOVE_ADS_PRICE_LABEL}</button>`
+          }
+        </div>
+      </div>
+
+      <div class="craft-card">
+        <div class="craft-card-top">
+          <img class="craft-card-icon" src="./assets/icons/ui/oven.png" alt="Rewarded Boosts" />
+          <div class="craft-card-info">
+            <span class="craft-card-title">100% Opt-In Artisan Boosts</span>
+            <span class="craft-card-sub">Deterministic Rewards · Zero Gambling or Gacha</span>
+          </div>
+        </div>
+        <p class="justified-copy" style="margin:0">
+          Watch a brief optional rewarded video to trigger an immediate Morning Sun Rush multiplier or claim a complimentary Express Stone Oven Upgrade level.
+        </p>
+        <div class="craft-card-actions">
+          <button class="craft-btn-sec" data-reward-action="rush-boost">Morning Rush (Ad)</button>
+          <button class="craft-btn-pri" data-reward-action="free-oven-upgrade">Free Oven Lv+1 (Ad)</button>
+        </div>
+      </div>
+    `;
+    return this.wrapModal('Artisan VIP & Shop', 'vip_remove_ads', body);
+  }
+
+  private buildDailyModal(): string {
+    const s = this.game.save;
+    const canClaim = this.game.canClaimDailyReward();
+    const curDayIdx = s.dailyRewardDay % DAILY_REWARDS.length;
+    const curDef = DAILY_REWARDS[curDayIdx];
+
+    const cells = DAILY_REWARDS.map((d, idx) => {
+      const claimed = idx < curDayIdx || (!canClaim && idx === curDayIdx);
+      const isCur = canClaim && idx === curDayIdx;
+      return `
+        <div class="daily-cell ${d.day === 7 ? 'day-7' : ''} ${isCur ? 'is-current' : ''} ${claimed ? 'is-claimed' : ''}">
+          <span style="font-size:10px;font-weight:800;color:var(--ink-secondary)">DAY ${d.day}</span>
+          <img src="./assets/icons/ui/${d.day === 7 ? 'daily_gift' : 'coin'}.png" alt="" />
+          <span style="font-size:11.5px;font-weight:800;color:var(--ink-primary)">${formatCoins(d.coins)}</span>
+          <span style="font-size:10px;color:var(--accent-crust)">+${d.stars}★${d.rushBoosts > 0 ? ` · ${d.rushBoosts} Rush` : ''}</span>
+        </div>
+      `;
+    }).join('');
+
+    const body = `
+      <p class="justified-copy" style="margin:0">
+        Return each morning to collect guaranteed halal pantry grants, mastery stars, and Morning Sun Rush tokens across a seven-day artisan bakery cycle.
+      </p>
+      <div class="daily-grid">${cells}</div>
+      <div class="craft-card-actions" style="justify-content:center;margin-top:4px">
+        ${
+          canClaim
+            ? `
+              <button class="craft-btn-sec" data-claim-daily="1">Collect Day ${curDef.day}</button>
+              <button class="craft-btn-pri" data-reward-action="daily-2x">Claim 2x (Ad)</button>
+            `
+            : `<button class="craft-btn-sec" disabled>Come Back Tomorrow!</button>`
+        }
+      </div>
+    `;
+    return this.wrapModal('7-Day Daily Rewards', 'daily_gift', body);
+  }
+
+  private buildAchievementsModal(): string {
+    const s = this.game.save;
+    const cards = ACHIEVEMENTS.map((a) => {
+      const prog = this.game.getAchievementProgress(a);
+      const pct = Math.min(100, Math.round((prog / a.target) * 100));
+      const claimed = s.achievementsClaimed.includes(a.id);
+      const ready = prog >= a.target && !claimed;
+      return `
+        <div class="craft-card ${ready ? 'highlighted' : ''}">
+          <div class="craft-card-top">
+            <img class="craft-card-icon" src="./assets/icons/ui/achievements.png" alt="" />
+            <div class="craft-card-info">
+              <span class="craft-card-title">${a.title}</span>
+              <span class="craft-card-sub">${a.description}</span>
+            </div>
+          </div>
+          <div class="progress-bar-wrap"><div class="progress-bar-inner" style="width:${pct}%"></div></div>
+          <div class="craft-card-actions">
+            <span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">${Math.min(prog, a.target)} / ${a.target} · +${formatCoins(a.rewardCoins)} &amp; ${a.rewardStars}★</span>
+            ${
+              claimed
+                ? `<button class="craft-btn-sec" disabled>Claimed</button>`
+                : ready
+                  ? `<button class="craft-btn-pri" data-claim-ach="${a.id}">Claim</button>`
+                  : `<button class="craft-btn-sec" disabled>In Progress</button>`
+            }
+          </div>
+        </div>
+      `;
+    }).join('');
+    return this.wrapModal(`Artisan Achievements (${s.achievementsClaimed.length}/${ACHIEVEMENTS.length})`, 'achievements', cards);
+  }
+
+  private buildSettingsModal(): string {
+    const cfg = this.game.save.settings;
+    const body = `
+      <div class="setting-row">
+        <div class="setting-left">
+          <img src="./assets/icons/ui/theme_toggle.png" alt="" />
+          <div>
+            <div class="craft-card-title">Bakery Theme</div>
+            <div style="font-size:11px;color:var(--ink-secondary)">${cfg.theme === 'light' ? 'Sunlit Morning (Light)' : 'Candle-Lantern Twilight (Dark)'}</div>
+          </div>
+        </div>
+        <button class="toggle-pill" data-setting="theme">${cfg.theme === 'light' ? 'Light Mode' : 'Dark Mode'}</button>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-left">
+          <img src="./assets/icons/ui/bell_sound.png" alt="" />
+          <div>
+            <div class="craft-card-title">Bakery ASMR Foley SFX</div>
+            <div style="font-size:11px;color:var(--ink-secondary)">Dough squish, crust crackle &amp; bell (Zero music)</div>
+          </div>
+        </div>
+        <button class="toggle-pill ${cfg.sfxEnabled ? '' : 'off'}" data-setting="sfx">${cfg.sfxEnabled ? 'ON' : 'OFF'}</button>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-left">
+          <img src="./assets/icons/ui/oven.png" alt="" />
+          <div>
+            <div class="craft-card-title">Cozy Hearth &amp; Breeze Ambient</div>
+            <div style="font-size:11px;color:var(--ink-secondary)">Warm street breeze &amp; ember crackle</div>
+          </div>
+        </div>
+        <button class="toggle-pill ${cfg.ambientEnabled ? '' : 'off'}" data-setting="ambient">${cfg.ambientEnabled ? 'ON' : 'OFF'}</button>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-left">
+          <img src="./assets/icons/ui/upgrades.png" alt="" />
+          <div>
+            <div class="craft-card-title">Tactile Haptics</div>
+            <div style="font-size:11px;color:var(--ink-secondary)">Vibration feedback on score &amp; pull</div>
+          </div>
+        </div>
+        <button class="toggle-pill ${cfg.hapticsEnabled ? '' : 'off'}" data-setting="haptics">${cfg.hapticsEnabled ? 'ON' : 'OFF'}</button>
+      </div>
+
+      <div class="craft-card-actions" style="justify-content:space-between;margin-top:4px">
+        <button class="craft-btn-sec" data-native-action="rate">
+          <img src="./assets/icons/ui/rate.png" alt="" style="width:18px;height:18px" /> Rate App
+        </button>
+        <button class="craft-btn-sec" data-native-action="share">
+          <img src="./assets/icons/ui/share.png" alt="" style="width:18px;height:18px" /> Share
+        </button>
+      </div>
+
+      <div class="craft-card-actions" style="justify-content:space-between">
+        <button class="craft-btn-sec" data-iap-action="restore">Restore Purchases</button>
+        <button class="craft-btn-sec" data-open-modal="about">About F7</button>
+      </div>
+
+      <div class="craft-card-actions" style="justify-content:space-between">
+        <button class="craft-btn-sec" data-open-modal="privacy">Privacy Policy</button>
+        <button class="craft-btn-sec" data-replay-onboarding="1">Replay Guide</button>
+      </div>
+    `;
+    return this.wrapModal('Bakery Settings', 'settings', body);
+  }
+
+  private buildAboutModal(): string {
+    const body = `
+      <div style="display:flex;align-items:center;gap:12px;padding:4px 0">
+        <img src="./assets/brand/app_icon_master.png" alt="Crust & Crumb" style="width:66px;height:66px;border-radius:16px;border:2px solid #D9A441" />
+        <div>
+          <div class="craft-card-title" style="font-size:16px">Crust &amp; Crumb: Artisan Bakery 3D</div>
+          <div class="craft-card-sub">Version 1.0.0 · Crafted by F7 Developer</div>
+        </div>
+      </div>
+      <p class="justified-copy" style="margin:0">
+        Crust &amp; Crumb: Artisan Bakery 3D is a tactile 3D bakery simulation crafted with Blender baked lighting, real-time WebGL2 dough-browning shaders, and bespoke hand-painted artisan craft visuals. Designed around warm sunlit serenity, every single bread, croissant, tart, and celebration cake celebrates wholesome halal baking heritage without background music, invasive interruptions, or chance-based gacha mechanics.
+      </p>
+      <p class="justified-copy" style="margin:0">
+        Engineered by F7 Developer with crash-safe local auto-save, offline counter sales progression, comfortable Light and Dark themes, and responsive one-finger portrait controls built to run smoothly across Android devices.
+      </p>
+      <div class="craft-card-actions" style="justify-content:space-between">
+        <button class="craft-btn-sec" data-open-modal="settings">Back to Settings</button>
+        <button class="craft-btn-pri" data-native-action="rate">Rate on Google Play</button>
+      </div>
+    `;
+    return this.wrapModal('About F7 Developer', 'branches', body);
+  }
+
+  private buildPrivacyModal(): string {
+    const body = `
+      <p class="justified-copy" style="margin:0">
+        F7 Developer respects your privacy. All game progress, unlocked recipes, station upgrades, and audio or theme preferences are stored locally on your device using Android storage and Preferences. We do not require account registration and do not sell personal data.
+      </p>
+      <p class="justified-copy" style="margin:0">
+        When ads are active, Google AdMob may process device advertising identifiers strictly in accordance with Google Play Families and Ads policies to deliver non-intrusive banner, natural-break interstitial, or user-initiated rewarded advertisements. Purchasing the one-time Remove Ads upgrade permanently disables banner and interstitial ad requests.
+      </p>
+      <div class="craft-card-actions" style="justify-content:flex-end">
+        <button class="craft-btn-pri" data-open-modal="settings">Understood</button>
+      </div>
+    `;
+    return this.wrapModal('Privacy Policy', 'contracts', body);
+  }
+
+  private buildOnboardingModal(): string {
+    const steps = [
+      {
+        icon: './assets/icons/pastries/country_sourdough.png',
+        title: '1. Drag 1 Finger to Shape & Score',
+        body: 'Welcome to your sunlit morning patisserie! Drag a single finger across the pale raw dough resting on the flour-dusted Carrara marble slab to knead and score crisp diagonal baker slashes with soft flour puffs.',
+      },
+      {
+        icon: './assets/ui/oven_timer_dial.png',
+        title: '2. Pull at the Golden-Crust Sweet Spot',
+        body: 'Slide your scored dough onto the wooden peel and watch it visibly rise and brown inside the glowing brick stone oven. Tap the embossed brass oven-timer dial the moment the needle reaches the glowing golden zone for a Perfect crust!',
+      },
+      {
+        icon: './assets/icons/ui/daily_gift.png',
+        title: '3. Showcase, Ribbon-Wrap & Expand',
+        body: 'Freshly pulled pastries pop into your gleaming glass showcase. Tap arriving scalloped parchment order tickets and Express Delivery Vans to ribbon-wrap boxes, unlock 60 halal recipes, and grow across 5 sunlit bakery branches!',
+      },
+    ];
+    const cur = steps[this.onboardingStep] || steps[0];
+    const isLast = this.onboardingStep >= steps.length - 1;
+
+    const body = `
+      <img class="onboarding-hero-img" src="${cur.icon}" alt="${cur.title}" />
+      <div class="craft-card-title" style="text-align:center;font-size:16px">${cur.title}</div>
+      <p class="justified-copy" style="margin:0">${cur.body}</p>
+      <div class="onboarding-dots">
+        ${steps.map((_, i) => `<span class="onboarding-dot ${i === this.onboardingStep ? 'active' : ''}"></span>`).join('')}
+      </div>
+      <div class="craft-card-actions" style="justify-content:space-between;margin-top:4px">
+        <button class="craft-btn-sec" data-onb-skip="1">Skip</button>
+        <button class="craft-btn-pri" data-onb-next="1">${isLast ? 'Start Baking!' : 'Next Step'}</button>
+      </div>
+    `;
+    return this.wrapModal('Artisan Baker Guide', 'recipes', body, '', false);
+  }
+
+  private buildOfflineModal(): string {
+    const rep = this.pendingOffline;
+    if (!rep) return '';
+    const body = `
+      <div style="text-align:center">
+        <img src="./assets/icons/ui/coin.png" alt="Offline Coins" style="width:68px;height:68px" />
+        <div class="craft-card-title" style="font-size:18px;margin-top:4px">+${formatCoins(rep.coinsEarned)} Coins Earned!</div>
+        <div class="craft-card-sub">${rep.loavesSold} Artisan Loaves Sold · Away ${rep.elapsedMinutes} min</div>
+      </div>
+      <p class="justified-copy" style="margin:0">
+        While you were away, your automated bakery counter and Express Delivery Van kept freshly baked pastries moving steadily to neighborhood tables. Collect your earnings now or double them with an optional rewarded video.
+      </p>
+      <div class="craft-card-actions" style="justify-content:space-between">
+        <button class="craft-btn-sec" data-offline-claim="1">Collect</button>
+        <button class="craft-btn-pri" data-reward-action="offline-2x">Collect 2x (Ad)</button>
+      </div>
+    `;
+    return this.wrapModal('Welcome Back, Baker!', 'daily_gift', body, '', false);
+  }
+
+  private buildDaySummaryModal(): string {
+    const rep = this.pendingDaySummary;
+    if (!rep) return '';
+    const bonus = Math.round(rep.coinsEarned * 0.15) + 40;
+    const body = `
+      <div style="text-align:center">
+        <img src="./assets/icons/ui/achievements.png" alt="Day Summary" style="width:68px;height:68px" />
+        <div class="craft-card-title" style="font-size:18px">Day ${rep.dayNumber} Complete!</div>
+        <div class="craft-card-sub">${rep.ordersServed} Orders Wrapped · ${formatCoins(rep.coinsEarned)} Coins Earned</div>
+      </div>
+      <p class="justified-copy" style="margin:0">
+        Sunlight settles softly across your marble pastry counter after another bustling morning bake. Your crisp golden crusts earned an end-of-day craftsmanship bonus of ${formatCoins(bonus)} coins ready for tomorrow's hearth.
+      </p>
+      <div class="craft-card-actions" style="justify-content:center">
+        <button class="craft-btn-pri" data-close-day-summary="${bonus}">Open Day ${rep.dayNumber + 1}</button>
+      </div>
+    `;
+    return this.wrapModal(`Day ${rep.dayNumber} Ledger`, 'oven', body, '', false);
+  }
+
+  private wireModalListeners(): void {
+    const root = this.modalRoot;
+
+    root.querySelector('#modal-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget && this.activeModal !== 'onboarding' && this.activeModal !== 'offline' && this.activeModal !== 'day_summary') {
+        this.closeModal();
+      }
+    });
+
+    root.querySelectorAll('[data-close-modal]').forEach((el) => {
+      el.addEventListener('click', () => this.closeModal());
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-open-modal]').forEach((el) => {
+      el.addEventListener('click', () => {
+        asmrAudio.playUiWoodTap();
+        this.openModal(el.dataset.openModal as ModalKind);
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-tier-tab]').forEach((el) => {
+      el.addEventListener('click', () => {
+        asmrAudio.playUiWoodTap();
+        this.recipeTierTab = Number(el.dataset.tierTab) as RecipeTier;
+        this.renderModal();
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-select-recipe]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const res = this.game.selectOrUnlockRecipe(el.dataset.selectRecipe!);
+        this.flashNotice(res.msg);
+        if (res.ok) this.closeModal();
+        else this.renderModal();
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-buy-upgrade]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const res = this.game.buyStationUpgrade(el.dataset.buyUpgrade as any);
+        this.flashNotice(res.msg);
+        this.renderModal();
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-switch-branch]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const res = this.game.openOrSwitchBranch(Number(el.dataset.switchBranch));
+        this.flashNotice(res.msg);
+        if (res.ok) this.closeModal();
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-claim-contract]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.game.claimContract(el.dataset.claimContract!);
+        this.renderModal();
+      });
+    });
+
+    root.querySelector('[data-use-rush-token]')?.addEventListener('click', () => {
+      if (this.game.useRushBoostToken()) {
+        this.closeModal();
+      }
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-claim-ach]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.game.claimAchievement(el.dataset.claimAch!);
+        this.renderModal();
+      });
+    });
+
+    root.querySelector('[data-claim-daily]')?.addEventListener('click', () => {
+      this.game.claimDailyReward(false);
+      this.renderModal();
+    });
+
+    // Settings toggles
+    root.querySelectorAll<HTMLElement>('[data-setting]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const key = el.dataset.setting;
+        if (key === 'theme') {
+          this.game.setTheme(this.game.save.settings.theme === 'light' ? 'dark' : 'light');
+        } else if (key === 'sfx') {
+          this.game.setSfxEnabled(!this.game.save.settings.sfxEnabled);
+        } else if (key === 'ambient') {
+          this.game.setAmbientEnabled(!this.game.save.settings.ambientEnabled);
+        } else if (key === 'haptics') {
+          this.game.setHapticsEnabled(!this.game.save.settings.hapticsEnabled);
+        }
+        this.renderModal();
+      });
+    });
+
+    root.querySelector('[data-replay-onboarding]')?.addEventListener('click', () => {
+      this.onboardingStep = 0;
+      this.openModal('onboarding');
+    });
+
+    // Onboarding
+    root.querySelector('[data-onb-skip]')?.addEventListener('click', () => {
+      this.game.completeOnboarding();
+      this.closeModal();
+    });
+    root.querySelector('[data-onb-next]')?.addEventListener('click', () => {
+      asmrAudio.playUiWoodTap();
+      if (this.onboardingStep < 2) {
+        this.onboardingStep += 1;
+        this.renderModal();
+      } else {
+        this.game.completeOnboarding();
+        this.closeModal();
+      }
+    });
+
+    // Offline Earnings
+    root.querySelector('[data-offline-claim]')?.addEventListener('click', () => {
+      if (this.pendingOffline) {
+        this.game.collectOfflineEarnings(this.pendingOffline.coinsEarned);
+        this.pendingOffline = null;
+      }
+      this.closeModal();
+    });
+
+    // End-of-day Summary (+ policy-compliant natural-break interstitial!)
+    root.querySelector<HTMLElement>('[data-close-day-summary]')?.addEventListener('click', (e) => {
+      const bonus = Number((e.currentTarget as HTMLElement).dataset.closeDaySummary || 0);
+      if (bonus > 0) this.game.collectOfflineEarnings(bonus);
+      this.pendingDaySummary = null;
+      this.closeModal();
+      void adMobService.showNaturalBreakInterstitial();
+    });
+
+    // Native Rate & Share
+    root.querySelectorAll<HTMLElement>('[data-native-action]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        asmrAudio.playUiWoodTap();
+        const act = el.dataset.nativeAction;
+        if (act === 'rate') {
+          const msg = await requestPlayStoreReview();
+          this.flashNotice(msg);
+        } else if (act === 'share') {
+          const msg = await shareBakeryGame({
+            totalBaked: this.game.save.stats.totalBaked,
+            branchName: this.game.getCurrentBranch().name,
+          });
+          this.flashNotice(msg);
+        }
+      });
+    });
+
+    // Remove Ads USD 4.99 IAP & Restore Purchases
+    root.querySelectorAll<HTMLElement>('[data-iap-action]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        asmrAudio.playUiWoodTap();
+        const act = el.dataset.iapAction;
+        if (act === 'buy') {
+          const res = await purchaseRemoveAdsIap();
+          if (res.purchased) this.game.setRemoveAdsPurchased(true);
+          this.flashNotice(res.message);
+          this.renderModal();
+        } else if (act === 'restore') {
+          const res = await restorePurchasesIap(this.game.save.removeAdsPurchased);
+          if (res.purchased) this.game.setRemoveAdsPurchased(true);
+          this.flashNotice(res.message);
+          this.renderModal();
+        }
+      });
+    });
+
+    // 100% Opt-in Rewarded Ads (2x Offline, 2x Daily, Instant Morning Sun Rush, Free Express Oven Upgrade)
+    root.querySelectorAll<HTMLElement>('[data-reward-action]').forEach((el) => {
+      el.addEventListener('click', async () => {
+        asmrAudio.playUiWoodTap();
+        const kind = el.dataset.rewardAction;
+        const labels: Record<string, string> = {
+          'offline-2x': 'Double Offline Bakery Earnings (2x)',
+          'daily-2x': 'Double Today’s Daily Reward (2x)',
+          'rush-boost': 'Instant Morning Sun Rush (20s Zero-Burn)',
+          'free-oven-upgrade': 'Free Express Multi-Deck Stone Oven Upgrade',
+        };
+        const earned = await adMobService.showRewardedAd(labels[kind || ''] || 'Artisan Reward');
+        if (!earned) return;
+
+        if (kind === 'offline-2x' && this.pendingOffline) {
+          this.game.collectOfflineEarnings(this.pendingOffline.coinsEarned * 2);
+          this.pendingOffline = null;
+          this.closeModal();
+        } else if (kind === 'daily-2x') {
+          this.game.claimDailyReward(true);
+          this.renderModal();
+        } else if (kind === 'rush-boost') {
+          this.game.activateMorningSunRush(20);
+          this.closeModal();
+        } else if (kind === 'free-oven-upgrade') {
+          const res = this.game.buyStationUpgrade('stone_oven', true);
+          this.flashNotice(res.msg);
+          this.renderModal();
+        }
+      });
+    });
+  }
+}
