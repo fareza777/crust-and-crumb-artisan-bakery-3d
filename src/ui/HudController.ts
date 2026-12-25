@@ -2,6 +2,7 @@ import { RECIPES, RECIPE_MAP, TIER_NAMES } from '../data/recipes';
 import { ACHIEVEMENTS, BRANCHES, DAILY_REWARDS, STATION_UPGRADES } from '../data/progression';
 import {
   formatCoins,
+  getCraftGestureForRecipe,
   type DaySummaryReport,
   type FloatingCallout,
   type GameController,
@@ -38,6 +39,7 @@ export class HudController {
   private hudRoot: HTMLElement;
   private modalRoot: HTMLElement;
   private calloutLayer: HTMLElement;
+  private deckRingsLayer: HTMLElement;
   private game: GameController;
 
   private activeModal: ModalKind = null;
@@ -63,6 +65,10 @@ export class HudController {
     this.calloutLayer = document.createElement('div');
     this.calloutLayer.className = 'callout-layer';
     document.body.appendChild(this.calloutLayer);
+
+    this.deckRingsLayer = document.createElement('div');
+    this.deckRingsLayer.className = 'deck-rings-layer';
+    document.body.appendChild(this.deckRingsLayer);
   }
 
   public showOnboardingIfNeeded(): void {
@@ -102,7 +108,7 @@ export class HudController {
       x = Math.max(115, Math.min(window.innerWidth - 115, screenPos.x));
       y = Math.max(115, Math.min(window.innerHeight - 195, screenPos.y));
     } else if (c.anchor === 'top') {
-      y = 148;
+      y = 216;
     }
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
@@ -123,13 +129,12 @@ export class HudController {
     }, 2400);
   }
 
-  /** Fast live needle + progress update (runs every animation frame without DOM thrash) */
-  public updateLiveGauges(): void {
+  /** Fast live needle + 3D-projected floating per-deck Golden-Crust rings update (zero HUD thrash!) */
+  public updateLiveGauges(deckPositions?: { deckIndex: number; x: number; y: number }[]): void {
     if (!this.game.save) return;
     const activeDecks = this.game.getActiveDeckCount();
     const busy = this.game.ovenDecks.slice(0, activeDecks).filter((d) => d.state !== 'empty');
 
-    // Pick primary oven deck to display on the embossed brass Oven-Timer Dial
     let primary = busy[0] || null;
     if (busy.length > 1) {
       primary = [...busy].sort((a, b) => b.progress - a.progress)[0];
@@ -141,7 +146,6 @@ export class HudController {
         this.dialBtnEl.classList.remove('in-sweet-spot', 'is-burned');
         this.dialStatusEl.textContent = 'OVEN READY';
       } else {
-        // Align dial sweet spot (1 o'clock to 3 o'clock = +32deg to +92deg) cleanly with sweetStart..sweetEnd!
         const deg = -125 + Math.min(1.32, primary.progress) * 198;
         this.dialNeedleEl.style.transform = `rotate(${deg.toFixed(1)}deg)`;
 
@@ -165,6 +169,46 @@ export class HudController {
     if (this.rushMiniFillEl) {
       this.rushMiniFillEl.style.width = `${Math.round(this.game.rushMeter)}%`;
     }
+
+    // Update 3D-projected floating Golden-Crust progress rings above each active busy oven deck!
+    if (deckPositions && !this.activeModal) {
+      const circ = 2 * Math.PI * 18;
+      let html = '';
+      for (const pos of deckPositions) {
+        if (pos.deckIndex >= activeDecks) continue;
+        const d = this.game.ovenDecks[pos.deckIndex];
+        if (!d || d.state === 'empty') continue;
+        const inSweet = d.progress >= d.sweetStart && d.progress <= d.sweetEnd;
+        const burned = d.state === 'burned' || d.progress > d.sweetEnd + 0.14;
+        const dashOffset = circ * (1 - Math.min(1, d.progress / Math.max(0.8, d.sweetStart)));
+        const strokeCol = burned ? '#FF5942' : inSweet ? '#FFE066' : '#F4B44B';
+        html += `
+          <button class="deck-float-ring ${inSweet ? 'in-sweet' : ''} ${burned ? 'is-burned' : ''}"
+            style="left:${Math.round(pos.x)}px;top:${Math.round(pos.y)}px"
+            data-float-deck="${d.deckIndex}">
+            <svg viewBox="0 0 44 44">
+              <circle cx="22" cy="22" r="18" fill="none" stroke="rgba(255,240,200,0.2)" stroke-width="3.5" />
+              <circle cx="22" cy="22" r="18" fill="none" stroke="${strokeCol}" stroke-width="3.5"
+                stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOffset.toFixed(1)}" stroke-linecap="round" />
+            </svg>
+            <span>${burned ? '!' : inSweet ? 'GOLD' : `${Math.round(d.progress * 100)}%`}</span>
+          </button>
+        `;
+      }
+      if (html !== this.deckRingsLayer.dataset.prevHtml) {
+        this.deckRingsLayer.dataset.prevHtml = html;
+        this.deckRingsLayer.innerHTML = html;
+        this.deckRingsLayer.querySelectorAll<HTMLElement>('[data-float-deck]').forEach((el) => {
+          el.addEventListener('click', () => {
+            asmrAudio.unlock();
+            this.game.pullFromOven(Number(el.dataset.floatDeck));
+          });
+        });
+      }
+    } else if (this.deckRingsLayer.innerHTML !== '') {
+      this.deckRingsLayer.dataset.prevHtml = '';
+      this.deckRingsLayer.innerHTML = '';
+    }
   }
 
   public renderHud(): void {
@@ -172,15 +216,18 @@ export class HudController {
     if (!s) return;
 
     const branch = this.game.getCurrentBranch();
+    const wave = this.game.getDayWaveInfo();
     const activeRecipe = RECIPE_MAP[s.activeRecipeId] || RECIPES[0];
+    const gesture = getCraftGestureForRecipe(activeRecipe.id);
     const dailyReady = this.game.canClaimDailyReward();
     const achUnclaimed = this.game.getUnclaimedAchievementCount();
     const readyContracts = s.contracts.filter((c) => c.completed && !c.claimed).length;
     const activeDecks = this.game.getActiveDeckCount();
     const busyCount = this.game.ovenDecks.slice(0, activeDecks).filter((d) => d.state !== 'empty').length;
+    const steamReady = this.game.canTriggerSteamVent();
 
-    // Smart primary action button on foreground bar
-    let ctaLabel = 'Score Dough';
+    // Smart primary action button on foreground bar using Tier-Specific Craft Verb!
+    let ctaLabel = gesture.ctaIdle;
     let ctaAction = 'shape';
     const anyInSweet = this.game.ovenDecks
       .slice(0, activeDecks)
@@ -200,7 +247,7 @@ export class HudController {
       ctaLabel = 'Wrap & Serve';
       ctaAction = 'serve';
     } else {
-      ctaLabel = this.game.doughShapeProgress > 0.05 ? 'Keep Scoring' : 'Knead & Score';
+      ctaLabel = this.game.doughShapeProgress > 0.05 ? gesture.ctaActive : gesture.ctaIdle;
       ctaAction = 'shape';
     }
 
@@ -221,11 +268,28 @@ export class HudController {
             <span class="order-ticket-tag">${o.isVanOrder ? 'EXPRESS VAN' : 'ORDER TRAY'}</span>
             <img class="order-pastry-img" src="./assets/icons/pastries/${r.id}.png" alt="${r.name}" />
             <span class="order-ticket-qty">${o.delivered}/${o.quantity} · +${formatCoins(o.rewardBonus)}</span>
-            <span class="order-ticket-cta">${canServe ? 'Wrap Box' : 'Bake Now'}</span>
+            <span class="order-ticket-cta">${canServe ? 'Wrap Box' : 'Bake'}</span>
           </button>
         `;
       })
       .join('');
+
+    const featuredMenuHtml =
+      s.featuredMenuIds.length > 1
+        ? `<div class="featured-menu-bar">${s.featuredMenuIds
+            .map((rid) => {
+              const r = RECIPE_MAP[rid];
+              if (!r) return '';
+              const isAct = rid === s.activeRecipeId;
+              return `
+                <button class="menu-slot-chip ${isAct ? 'active' : ''}" data-quick-recipe="${rid}" title="Switch to ${r.name}">
+                  <img src="./assets/icons/pastries/${rid}.png" alt="${r.name}" />
+                  <span>${r.name.split(' ')[0]}</span>
+                </button>
+              `;
+            })
+            .join('')}</div>`
+        : '';
 
     const deckChipsHtml = this.game.ovenDecks
       .slice(0, activeDecks)
@@ -254,7 +318,7 @@ export class HudController {
             <img class="plaque-icon" src="./assets/icons/ui/branches.png" alt="Branch" />
             <div class="branch-plaque-text">
               <span class="branch-plaque-name artisan-display">${branch.name}</span>
-              <span class="branch-plaque-meta">Day ${s.stats.dayNumber} · ${branch.prestigeMultiplier}x · Showcase ${this.game.showcase.length}/${this.game.getShowcaseCapacity()}</span>
+              <span class="branch-plaque-meta">Day ${s.stats.dayNumber} · ${wave.label} · ${this.game.showcase.length}/${this.game.getShowcaseCapacity()}</span>
             </div>
           </button>
 
@@ -271,7 +335,7 @@ export class HudController {
         </div>
 
         <div class="hud-quick-row">
-          <div></div>
+          <div class="orders-top-rail">${ordersHtml}</div>
           <div class="quick-stamps">
             <button class="stamp-btn" data-open="daily" title="Daily Rewards">
               <img src="./assets/icons/ui/daily_gift.png" alt="Daily Rewards" />
@@ -293,14 +357,13 @@ export class HudController {
       </div>
 
       <div class="hud-mid-stage">
-        <div class="orders-rail">${ordersHtml}</div>
-
         <div class="oven-dial-column">
           <button class="oven-dial-widget" id="hud-oven-dial" data-action="pull-oven" title="Tap in Golden-Crust Sweet Spot">
             <img class="oven-dial-needle" id="hud-oven-needle" src="./assets/ui/oven_timer_needle.png" alt="Oven Timer Needle" />
             <span class="oven-dial-status" id="hud-oven-status">OVEN READY</span>
           </button>
           <div class="oven-decks-strip">${deckChipsHtml}</div>
+          ${steamReady ? `<button class="steam-lever-btn" id="hud-steam-lever" data-action="steam-vent">STEAM CRUST +20%</button>` : ''}
           <div class="rush-mini-gauge" data-open="contracts" title="Morning Sun Rush Meter">
             <div class="rush-mini-label">
               <span>${this.game.comboCount > 0 ? `${this.game.comboCount}x COMBO` : 'SUN RUSH'}</span>
@@ -314,6 +377,7 @@ export class HudController {
       </div>
 
       <div class="hud-bottom-cluster">
+        ${featuredMenuHtml}
         <div class="counter-action-strip">
           <button class="active-recipe-pill" data-open="recipes">
             <img src="./assets/icons/pastries/${activeRecipe.id}.png" alt="${activeRecipe.name}" />
@@ -323,7 +387,7 @@ export class HudController {
                 <div class="shape-track">
                   <div class="shape-fill" id="hud-shape-fill" style="width:${Math.round(this.game.doughShapeProgress * 100)}%"></div>
                 </div>
-                <span class="shape-hint-text">${busyCount}/${activeDecks} Oven</span>
+                <span class="shape-hint-text">${gesture.shortPrompt}</span>
               </div>
             </div>
           </button>
@@ -354,7 +418,7 @@ export class HudController {
           </button>
         </nav>
       </div>
-      ${showCoach ? `<div class="gesture-coach">Drag 1 Finger Across Dough on Marble Slab to Score!</div>` : ''}
+      ${showCoach ? `<div class="gesture-coach">${gesture.shortPrompt} on Marble Slab!</div>` : ''}
     `;
 
     // Cache live gauge DOM handles
@@ -391,6 +455,18 @@ export class HudController {
     this.hudRoot.querySelector('[data-action="pull-oven"]')?.addEventListener('click', () => {
       asmrAudio.unlock();
       this.game.pullFromOven(-1);
+    });
+
+    this.hudRoot.querySelector('[data-action="steam-vent"]')?.addEventListener('click', () => {
+      asmrAudio.unlock();
+      this.game.triggerSteamVent();
+    });
+
+    this.hudRoot.querySelectorAll<HTMLElement>('[data-quick-recipe]').forEach((el) => {
+      el.addEventListener('click', () => {
+        asmrAudio.unlock();
+        this.game.selectOrUnlockRecipe(el.dataset.quickRecipe!);
+      });
     });
 
     this.hudRoot.querySelectorAll<HTMLElement>('[data-deck]').forEach((el) => {
@@ -507,8 +583,10 @@ export class HudController {
       .map((r) => {
         const unlocked = s.unlockedRecipes.includes(r.id);
         const active = s.activeRecipeId === r.id;
+        const onMenu = s.featuredMenuIds.includes(r.id);
         const stars = this.game.getRecipeMasteryStars(r.id);
         const starStr = '★'.repeat(stars) + '☆'.repeat(5 - stars);
+        const perkBadge = stars >= 5 ? '5★ +25% Master' : stars >= 3 ? '3★ Glaze Shimmer' : '100% Halal Artisan';
         const branchOk = s.unlockedBranches.includes(r.branchReq);
         const reqBranch = BRANCHES[r.branchReq];
 
@@ -519,12 +597,16 @@ export class HudController {
               <div class="craft-card-info">
                 <span class="craft-card-title">${r.name}</span>
                 <span class="craft-card-sub">Base ${formatCoins(r.basePrice)} Coins · ${r.bakeSeconds.toFixed(1)}s Bake</span>
-                <span class="stars-row" title="Recipe Mastery">${starStr}</span>
+                <span class="stars-row" title="3★ Shimmer · 5★ +25% Permanent Bonus">${starStr} · <small style="font-weight:700;color:var(--ink-secondary)">${perkBadge}</small></span>
               </div>
             </div>
             <p class="justified-copy" style="margin:0">${r.lore}</p>
             <div class="craft-card-actions">
-              <span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">100% Halal Artisan Recipe</span>
+              ${
+                unlocked
+                  ? `<button class="craft-btn-sec" data-pin-menu="${r.id}">${onMenu ? 'On Menu ✓' : '+ Menu Slot'}</button>`
+                  : `<span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">Today’s Menu: ${s.featuredMenuIds.length}/3</span>`
+              }
               ${
                 active
                   ? `<button class="craft-btn-sec" disabled>Currently Baking</button>`
@@ -995,6 +1077,14 @@ export class HudController {
         this.flashNotice(res.msg);
         if (res.ok) this.closeModal();
         else this.renderModal();
+      });
+    });
+
+    root.querySelectorAll<HTMLElement>('[data-pin-menu]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const res = this.game.toggleFeaturedMenu(el.dataset.pinMenu!);
+        this.flashNotice(res.msg);
+        this.renderModal();
       });
     });
 

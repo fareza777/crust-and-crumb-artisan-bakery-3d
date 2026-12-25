@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
-  createBrickTextureSet,
   createCheckerTileTexture,
+  createFlourRingDecalTexture,
+  createGlowHaloTexture,
   createLiveDoughMaterial,
   createMarbleFlourTexture,
   createPlasterTexture,
+  createTriplanarBrickMaterial,
+  createWarmBakeryEnvironment,
   createWoodTexture,
   type LiveDoughUniforms,
 } from './OvenBakeShader';
@@ -14,8 +16,11 @@ import { BakeryParticles } from './BakeryParticles';
 import type { BranchDef, OvenDeckState, ShowcaseItem, StationUpgradeId, ThemeMode } from '../game/types';
 import { RECIPE_MAP } from '../data/recipes';
 
+export type DoughShapeKey = 'boule' | 'baguette' | 'croissant' | 'tart' | 'cake';
+export type CameraFocusMode = 'overview' | 'counter' | 'oven' | 'showcase';
+
 export interface SceneCallbacks {
-  onDoughDragProgress: (delta: number, worldPos: THREE.Vector3) => void;
+  onDoughDragProgress: (delta: number, worldPos: THREE.Vector3, dragVec: { dx: number; dy: number }) => void;
   onOvenDeckTap: (deckIndex: number) => void;
   onShowcaseTap: () => void;
   onDeliveryVanTap: () => void;
@@ -27,6 +32,7 @@ interface OvenBakeVisual {
   mesh: THREE.Mesh;
   uniforms: LiveDoughUniforms;
   slotPos: THREE.Vector3;
+  shapeKey: DoughShapeKey;
 }
 
 interface PopAnim {
@@ -36,11 +42,70 @@ interface PopAnim {
   baseScale: number;
 }
 
+interface BoxWrapFlight {
+  pastryMesh: THREE.Object3D;
+  startPos: THREE.Vector3;
+  boxPos: THREE.Vector3;
+  age: number;
+  duration: number;
+  isVan: boolean;
+  vanDepart: boolean;
+  lidSnapped: boolean;
+}
+
+/** Maps any of the 60 halal recipes to its matching sculpted Blender 4.5 raw dough shape */
+export function getDoughShapeForRecipe(recipeId: string): DoughShapeKey {
+  const r = RECIPE_MAP[recipeId];
+  if (!r) return 'boule';
+  if (
+    recipeId.includes('baguette') ||
+    recipeId.includes('ciabatta') ||
+    recipeId.includes('epi') ||
+    recipeId.includes('focaccia') ||
+    recipeId.includes('eclair') ||
+    recipeId.includes('biscotti') ||
+    recipeId.includes('financier')
+  ) {
+    return 'baguette';
+  }
+  if (
+    r.tier === 2 ||
+    recipeId.includes('croissant') ||
+    recipeId.includes('rugelach') ||
+    recipeId.includes('danish') ||
+    recipeId.includes('turnover') ||
+    recipeId.includes('baklava')
+  ) {
+    return 'croissant';
+  }
+  if (
+    r.tier === 4 ||
+    recipeId.includes('tart') ||
+    recipeId.includes('galette') ||
+    recipeId.includes('kunafa') ||
+    recipeId.includes('maamoul') ||
+    recipeId.includes('manakish') ||
+    recipeId.includes('flatbread') ||
+    recipeId.includes('pithivier')
+  ) {
+    return 'tart';
+  }
+  if (r.tier === 5 || r.tier === 6 || recipeId.includes('cake') || recipeId.includes('panettone') || recipeId.includes('canele')) {
+    return 'cake';
+  }
+  return 'boule';
+}
+
 /**
- * Flagship Portrait 9:16 Three.js WebGL2 Artisan Bakery Diorama Engine.
- * Loads real Blender 4.5 GLBs (bakery_diorama.glb, hero_dough.glb, pastries_pack.glb)
- * + Cycles GI Lightmap & AO, drives real-time Oven Rise & Maillard Browning shaders,
- * Light/Dark theme atmosphere, 5 Branch architectural skins, and locked 60 FPS Android WebGL2 rendering.
+ * Flagship Portrait 9:16 Three.js WebGL2 Artisan Bakery Diorama Engine (Visual #1 Edition).
+ * Features:
+ *  - World-space triplanar firebrick masonry + arched oven mouth soot darkening
+ *  - Custom Warm Bakery Studio PMREM IBL (soft brushed antique brass, zero cold chrome glare)
+ *  - Selective additive glow halos strictly on oven hearth embers & Dark Mode lanterns
+ *  - 5 sculpted Blender 4.5 raw dough shapes + animated 3D Baker's Scoring Lame + flour ring decal
+ *  - 5 distinct 3D architectural hero prop kits per Franchise Branch
+ *  - 3D animated pastry-to-ribbon-box -> Express Delivery Van drive-off sequence
+ *  - Smooth cinematic micro-camera framing & dynamic Dawn -> Noon -> Golden Hour sun sweep
  */
 export class BakeryScene {
   private canvas: HTMLCanvasElement;
@@ -55,16 +120,27 @@ export class BakeryScene {
   private rafId = 0;
   private disposed = false;
 
-  // Lighting rig (dynamically morphs between Sunlit Morning Light Mode & Candle-Lantern Dark Mode)
+  // Lighting & Dynamic Sun Sweep rig
   private hemiLight: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
   private hearthLight: THREE.PointLight;
   private lanternLights: THREE.PointLight[] = [];
+  private lanternHalos: THREE.Sprite[] = [];
+  private ovenGlowHalo: THREE.Sprite | null = null;
   private sunbeams: THREE.Mesh[] = [];
+  private dayProgress = 0.0; // 0 (Dawn) -> 0.5 (Morning Rush) -> 1.0 (Golden Hour)
+
+  // Cinematic Micro-Camera state
+  private baseCamPos = new THREE.Vector3(0.36, 3.82, 5.55);
+  private baseCamTarget = new THREE.Vector3(0.24, 1.00, -0.04);
+  private camCurPos = new THREE.Vector3(0.36, 3.82, 5.55);
+  private camCurTarget = new THREE.Vector3(0.24, 1.00, -0.04);
+  private camFocusMode: CameraFocusMode = 'overview';
+  private camFocusHoldTimer = 0;
 
   // Loaded Blender scene nodes
   private dioramaRoot: THREE.Group | null = null;
-  private heroDoughGeometry: THREE.BufferGeometry | null = null;
+  private rawDoughGeoms = new Map<DoughShapeKey, THREE.BufferGeometry>();
   private pastryTemplates = new Map<string, THREE.Object3D>();
   private bakedLightmap: THREE.Texture | null = null;
   private bakedAoMap: THREE.Texture | null = null;
@@ -77,57 +153,74 @@ export class BakeryScene {
   private glazeSprayerNode: THREE.Object3D | null = null;
   private boxingChuteNode: THREE.Object3D | null = null;
   private deliveryVanNode: THREE.Object3D | null = null;
+  private vanHeadlightMats: THREE.MeshStandardMaterial[] = [];
   private emberBedMesh: THREE.Mesh | null = null;
   private lanternGlowMats: THREE.MeshStandardMaterial[] = [];
 
-  // Branch skinnable materials
+  // Branch skinnable materials + 5 distinct 3D branch architectural hero prop kits!
   private wallMats: THREE.MeshStandardMaterial[] = [];
   private floorMats: THREE.MeshStandardMaterial[] = [];
   private trimMats: THREE.MeshStandardMaterial[] = [];
   private awningMats: THREE.MeshStandardMaterial[] = [];
+  private branchPropGroups: THREE.Group[] = [];
 
-  // Foreground interactive Hero Dough on Marble Slab (Blender coords X=0, Y=-1.18, Z=0.96 -> Three.js X=0, Y=0.96, Z=+1.18)
+  // Interactive Foreground Hero Dough + Flour Ring Decal + 3D Baker's Scoring Lame
   private counterDoughMesh: THREE.Mesh | null = null;
   private counterDoughUniforms: LiveDoughUniforms | null = null;
-  private counterDoughBasePos = new THREE.Vector3(0.0, 0.965, 1.18);
+  private counterDoughShape: DoughShapeKey = 'boule';
+  private counterDoughBasePos = new THREE.Vector3(0.0, 0.968, 1.18);
   private counterSquishTarget = 0;
+  private bakerLameGroup: THREE.Group;
+  private lameActiveTimer = 0;
+  private lameTargetPos = new THREE.Vector3(0.22, 1.18, 1.18);
+
+  // Interactive 3D Animated Ribbon-Wrap Bakery Box on Packing Counter
+  private wrapBoxGroup: THREE.Group;
+  private wrapBoxLidPivot: THREE.Group;
+  private wrapBoxRibbon: THREE.Group;
+  private wrapBoxRestPos = new THREE.Vector3(1.54, 0.92, 1.24);
+  private wrapBoxSlideTimer = 0;
+  private activeFlights: BoxWrapFlight[] = [];
 
   // Up to 4 live baking loaves inside the stone oven decks
   private ovenVisuals: OvenBakeVisual[] = [];
 
-  // Visible 3D pastries on the gleaming glass showcase (up to 18 real 3D Blender sculpted pastries!)
+  // Visible 3D pastries on the gleaming glass showcase (up to 18 sculpted pastries + 3★ Mastery Glint!)
   private showcaseGroup = new THREE.Group();
   private showcaseMeshes = new Map<string, THREE.Object3D>();
+  private showcaseMasteredPositions: THREE.Vector3[] = [];
   private popAnims: PopAnim[] = [];
 
-  // Peel animation state
+  // Animation states
   private peelAnimTimer = 0;
   private peelAnimDir: 'idle' | 'push' | 'pull' = 'idle';
   private peelRestPos = new THREE.Vector3(-0.42, 0.99, -0.18);
   private glazeSweepTimer = 0;
-  private vanTargetZ = 0.58; // Three.js Z corresponding to Blender Y=-0.58
+  private vanTargetZ = 0.58;
   private vanPresent = false;
+  private vanDepartTimer = 0;
   private mixerSpeed = 0.4;
   private rushActive = false;
   private currentTheme: ThemeMode = 'light';
   private currentBranch: BranchDef | null = null;
 
-  // Touch & 1-Finger gesture tracking (strictly handles pointercancel + lostpointercapture!)
+  // Touch & 1-Finger gesture tracking
   private activePointerId: number | null = null;
   private pointerDownPos = new THREE.Vector2();
   private lastPointerPos = new THREE.Vector2();
   private isDraggingDough = false;
   private dragDistanceAccum = 0;
   private raycaster = new THREE.Raycaster();
-  private doughHitPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.965);
+  private doughHitPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.968);
   private steamTick = 0;
   private emberTick = 0;
+  private shimmerTick = 0;
 
   constructor(canvas: HTMLCanvasElement, callbacks: SceneCallbacks) {
     this.canvas = canvas;
     this.callbacks = callbacks;
 
-    // 1. Hardware-Accelerated WebGL2 Renderer capped for locked 60 FPS on mid-range Android
+    // 1. WebGL2 Renderer
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -139,34 +232,35 @@ export class BakeryScene {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    // Warm sunlit studio IBL environment map so antique brass, copper, glass showcase, and butter glaze gleam!
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    // 2. Scene + Custom Warm Bakery Studio IBL (zero cold chrome glare on brass!)
     this.scene = new THREE.Scene();
-    this.scene.environment = envTex;
-    this.scene.environmentIntensity = 0.58;
-    pmrem.dispose();
+    this.scene.environment = createWarmBakeryEnvironment(this.renderer);
+    this.scene.environmentIntensity = 0.56;
     this.scene.background = new THREE.Color('#F7E8CE');
-    this.scene.fog = new THREE.Fog('#F7E8CE', 12.5, 24.0);
+    this.scene.fog = new THREE.Fog('#F7E8CE', 13.0, 26.0);
 
-    this.camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.2, 40);
+    this.camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.2, 42);
     this.updateCameraForAspect();
+    this.camCurPos.copy(this.baseCamPos);
+    this.camCurTarget.copy(this.baseCamTarget);
+    this.camera.position.copy(this.camCurPos);
+    this.camera.lookAt(this.camCurTarget);
 
-    // 3. Sunlit Morning Artisan Patisserie Lighting Rig
-    this.hemiLight = new THREE.HemisphereLight('#FFF6E3', '#C9986B', 0.95);
+    // 3. Lighting Rig
+    this.hemiLight = new THREE.HemisphereLight('#FFF5E0', '#BA8658', 0.92);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight('#FFE7B8', 2.45);
-    this.sunLight.position.set(-4.6, 5.8, 3.2);
+    this.sunLight.position.set(-4.8, 5.8, 3.2);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 1.0;
-    this.sunLight.shadow.camera.far = 16.0;
-    const d = 4.2;
+    this.sunLight.shadow.camera.far = 17.0;
+    const d = 4.4;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -174,33 +268,237 @@ export class BakeryScene {
     this.sunLight.shadow.bias = -0.0008;
     this.scene.add(this.sunLight);
 
-    // Warm brick oven glowing amber hearth light
-    this.hearthLight = new THREE.PointLight('#FF7A26', 2.8, 4.6, 1.7);
+    this.hearthLight = new THREE.PointLight('#FF7A26', 2.9, 4.8, 1.65);
     this.hearthLight.position.set(-0.42, 1.24, -1.10);
     this.scene.add(this.hearthLight);
 
-    // Three warm pendant lantern point lights (subtle in Light Mode, hero warm pools in Dark Mode!)
+    // Selective Additive Glow Halo strictly inside brick oven mouth & lantern filaments!
+    const emberHaloTex = createGlowHaloTexture('#FFE3A0', '#FF6C1A');
+    this.ovenGlowHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: emberHaloTex,
+        transparent: true,
+        opacity: 0.58,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    this.ovenGlowHalo.position.set(-0.42, 1.20, -1.06);
+    this.ovenGlowHalo.scale.set(1.25, 0.78, 1);
+    this.scene.add(this.ovenGlowHalo);
+
+    const lanternHaloTex = createGlowHaloTexture('#FFF2C4', '#FFA838');
     const lanternPositions: [number, number, number][] = [
-      [-0.42, 2.45, 0.55],
-      [1.30, 2.42, 0.35],
-      [-1.45, 2.48, -0.35],
+      [-0.42, 2.48, 0.55],
+      [1.30, 2.45, 0.35],
+      [-1.45, 2.50, -0.35],
     ];
     for (const [x, y, z] of lanternPositions) {
-      const pl = new THREE.PointLight('#FFB95C', 0.35, 5.2, 1.5);
+      const pl = new THREE.PointLight('#FFB95C', 0.35, 5.4, 1.5);
       pl.position.set(x, y, z);
       this.scene.add(pl);
       this.lanternLights.push(pl);
+
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: lanternHaloTex,
+          transparent: true,
+          opacity: 0.14,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      halo.position.set(x, y + 0.08, z);
+      halo.scale.set(0.62, 0.62, 1);
+      this.scene.add(halo);
+      this.lanternHalos.push(halo);
     }
 
-    // 4. Diagonal Morning Window Sunbeam Volumetric Sheets
+    // 4. Diagonal Morning Window Sunbeams
     this.createWindowSunbeams();
 
-    // 5. Pooled Particles (Flour motes, Flour puffs, Steam curls, Glaze sparkles, Wheat confetti)
+    // 5. Flour Ring + Contact AO Decal under dough on marble slab
+    const flourRingMat = new THREE.MeshBasicMaterial({
+      map: createFlourRingDecalTexture(),
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.92,
+    });
+    const flourRing = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.76), flourRingMat);
+    flourRing.rotation.x = -Math.PI / 2;
+    flourRing.position.set(0.0, 0.964, 1.18);
+    this.scene.add(flourRing);
+
+    // 6. Animated 3D Baker's Scoring Lame Tool (glides along player's 1-finger stroke!)
+    this.bakerLameGroup = this.buildBakerLameTool();
+    this.bakerLameGroup.visible = false;
+    this.scene.add(this.bakerLameGroup);
+
+    // 7. Interactive 3D Animated Ribbon-Wrap Bakery Box on Right Packing Counter
+    const { group, lidPivot, ribbon } = this.buildAnimatedWrapBox();
+    this.wrapBoxGroup = group;
+    this.wrapBoxLidPivot = lidPivot;
+    this.wrapBoxRibbon = ribbon;
+    this.wrapBoxGroup.position.copy(this.wrapBoxRestPos);
+    this.scene.add(this.wrapBoxGroup);
+
+    // 8. Build 5 Distinct 3D Branch Architectural Hero Prop Kits
+    this.buildBranchArchitecturalKits();
+
+    // 9. Pooled Particle System + Showcase container
     this.particles = new BakeryParticles(this.scene);
     this.scene.add(this.showcaseGroup);
 
-    // 6. Bind safe cross-platform touch/pointer input + resize
     this.bindEvents();
+  }
+
+  private buildBakerLameTool(): THREE.Group {
+    const g = new THREE.Group();
+    const handleMat = new THREE.MeshStandardMaterial({ color: '#9C6231', roughness: 0.44 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#DFAD48', metalness: 0.84, roughness: 0.34 });
+    const bladeMat = new THREE.MeshStandardMaterial({ color: '#E8EDF2', metalness: 0.92, roughness: 0.16 });
+
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.019, 0.24, 12), handleMat);
+    handle.position.set(0, 0.15, 0);
+    g.add(handle);
+
+    const ferrule = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.016, 0.032, 12), brassMat);
+    ferrule.position.set(0, 0.025, 0);
+    g.add(ferrule);
+
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.036, 0.004), bladeMat);
+    blade.position.set(0, -0.01, 0);
+    blade.rotation.y = 0.22;
+    g.add(blade);
+
+    g.rotation.set(0.32, 0.4, -0.45);
+    return g;
+  }
+
+  private buildAnimatedWrapBox(): { group: THREE.Group; lidPivot: THREE.Group; ribbon: THREE.Group } {
+    const group = new THREE.Group();
+    const boxMat = new THREE.MeshStandardMaterial({ color: '#FAF1E2', roughness: 0.62 });
+    const innerMat = new THREE.MeshStandardMaterial({ color: '#EADCC5', roughness: 0.78 });
+    const ribbonMat = new THREE.MeshStandardMaterial({ color: '#E8B238', metalness: 0.42, roughness: 0.30 });
+
+    // Open bakery box base
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.09, 0.32), boxMat);
+    base.position.y = 0.045;
+    base.castShadow = true;
+    group.add(base);
+
+    const liner = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.012, 0.29), innerMat);
+    liner.position.y = 0.092;
+    group.add(liner);
+
+    // Hinged lid pivoting from the back edge
+    const lidPivot = new THREE.Group();
+    lidPivot.position.set(0, 0.092, -0.16);
+    const lidMesh = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.024, 0.33), boxMat);
+    lidMesh.position.set(0, 0.012, 0.16);
+    lidMesh.castShadow = true;
+    lidPivot.add(lidMesh);
+    lidPivot.rotation.x = -1.65; // Resting open waiting for pastry!
+    group.add(lidPivot);
+
+    // Golden satin ribbon cross + bow (pops visible when lid snaps shut!)
+    const ribbon = new THREE.Group();
+    const stripA = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.122, 0.042), ribbonMat);
+    stripA.position.y = 0.061;
+    const stripB = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.122, 0.34), ribbonMat);
+    stripB.position.y = 0.061;
+    const bowL = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.012, 8, 16), ribbonMat);
+    bowL.position.set(-0.034, 0.145, 0);
+    bowL.rotation.set(0.3, 0.4, 0.45);
+    const bowR = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.012, 8, 16), ribbonMat);
+    bowR.position.set(0.034, 0.145, 0);
+    bowR.rotation.set(0.3, -0.4, -0.45);
+    ribbon.add(stripA, stripB, bowL, bowR);
+    ribbon.visible = false;
+    group.add(ribbon);
+
+    return { group, lidPivot, ribbon };
+  }
+
+  /** Builds 5 distinct 3D architectural hero prop sets that physically swap per Franchise Branch! */
+  private buildBranchArchitecturalKits(): void {
+    const brassMat = new THREE.MeshStandardMaterial({ color: '#DFAF4B', metalness: 0.84, roughness: 0.34 });
+    const cedarMat = new THREE.MeshStandardMaterial({ color: '#6E4224', roughness: 0.56 });
+    const coastalMat = new THREE.MeshStandardMaterial({ color: '#46708D', roughness: 0.48 });
+    const oliveLeafMat = new THREE.MeshStandardMaterial({ color: '#557845', roughness: 0.72 });
+    const clayUrnMat = new THREE.MeshStandardMaterial({ color: '#B8623B', roughness: 0.76 });
+    const wheatMat = new THREE.MeshStandardMaterial({ color: '#E3B85B', roughness: 0.68 });
+    const marbleColMat = new THREE.MeshStandardMaterial({ color: '#F7F1E8', roughness: 0.28 });
+
+    // Branch 0: Sunlit Village Oven — Golden wheat sheaves mounted beside brick chimney
+    const g0 = new THREE.Group();
+    for (const sx of [-1.25, 0.42]) {
+      const sheaf = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.08, 0.58, 10), wheatMat);
+      sheaf.position.set(sx, 2.25, -2.18);
+      sheaf.rotation.z = sx < 0 ? 0.18 : -0.18;
+      g0.add(sheaf);
+    }
+
+    // Branch 1: Harbor Patisserie — Coastal blue wooden arched shutters & brass maritime wall sconces
+    const g1 = new THREE.Group();
+    for (const sz of [-0.95, 0.88]) {
+      const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.68, 0.44), coastalMat);
+      shutter.position.set(-2.16, 1.92, sz);
+      shutter.castShadow = true;
+      g1.add(shutter);
+    }
+    for (const bx of [-1.28, 0.52]) {
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), brassMat);
+      lamp.position.set(bx, 2.38, -2.16);
+      g1.add(lamp);
+    }
+
+    // Branch 2: Alpine Timber Bakery — Heavy carved cedar diagonal timber trusses & stone mantle shelf
+    const g2 = new THREE.Group();
+    for (const side of [-1, 1]) {
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.15, 0.16), cedarMat);
+      strut.position.set(side * 1.85, 2.75, -1.65);
+      strut.rotation.z = side * 0.58;
+      strut.castShadow = true;
+      g2.add(strut);
+    }
+    const mantle = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.14, 0.34), cedarMat);
+    mantle.position.set(-0.42, 2.26, -1.96);
+    g2.add(mantle);
+
+    // Branch 3: Courtyard Boulangerie — Potted sunlit olive trees in clay urns & arched terracotta frieze
+    const g3 = new THREE.Group();
+    for (const [tx, tz] of [[-1.95, -1.85], [1.95, -1.85]]) {
+      const urn = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.13, 0.36, 14), clayUrnMat);
+      urn.position.set(tx, 0.18, tz);
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.045, 0.85, 8), cedarMat);
+      trunk.position.set(tx, 0.72, tz);
+      const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 1), oliveLeafMat);
+      canopy.position.set(tx, 1.24, tz);
+      canopy.castShadow = true;
+      g3.add(urn, trunk, canopy);
+    }
+
+    // Branch 4: Grand Conservatory Flagship — Ornate wrought-brass skylight arches & fluted Carrara columns
+    const g4 = new THREE.Group();
+    for (const az of [-1.45, -0.25, 0.95]) {
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(2.25, 0.042, 10, 32, Math.PI), brassMat);
+      arch.position.set(0, 2.25, az);
+      g4.add(arch);
+    }
+    for (const [cx, cz] of [[-2.12, -2.05], [2.12, -2.05]]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.14, 3.2, 14), marbleColMat);
+      col.position.set(cx, 1.6, cz);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.34), brassMat);
+      cap.position.set(cx, 3.16, cz);
+      g4.add(col, cap);
+    }
+
+    this.branchPropGroups = [g0, g1, g2, g3, g4];
+    this.branchPropGroups.forEach((grp, i) => {
+      grp.visible = i === 0;
+      this.scene.add(grp);
+    });
   }
 
   private createWindowSunbeams(): void {
@@ -210,7 +508,7 @@ export class BakeryScene {
     const ctx = beamCanvas.getContext('2d')!;
     const grad = ctx.createLinearGradient(0, 0, 0, 256);
     grad.addColorStop(0.0, 'rgba(255, 236, 185, 0.0)');
-    grad.addColorStop(0.22, 'rgba(255, 234, 178, 0.24)');
+    grad.addColorStop(0.22, 'rgba(255, 234, 178, 0.25)');
     grad.addColorStop(0.70, 'rgba(255, 224, 158, 0.09)');
     grad.addColorStop(1.0, 'rgba(255, 220, 148, 0.0)');
     ctx.fillStyle = grad;
@@ -221,15 +519,15 @@ export class BakeryScene {
     const mat = new THREE.MeshBasicMaterial({
       map: tex,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.52,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
 
     const configs = [
-      { pos: [-1.15, 1.75, 0.35], rot: [0.18, 0.32, -0.68], scale: [1.15, 3.4, 1] },
-      { pos: [-0.85, 1.65, -0.35], rot: [0.12, 0.28, -0.65], scale: [0.95, 3.2, 1] },
+      { pos: [-1.15, 1.75, 0.35], rot: [0.18, 0.32, -0.68], scale: [1.18, 3.5, 1] },
+      { pos: [-0.85, 1.65, -0.35], rot: [0.12, 0.28, -0.65], scale: [0.98, 3.3, 1] },
     ];
     for (const c of configs) {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
@@ -248,34 +546,66 @@ export class BakeryScene {
     const aspect = w / h;
     this.camera.aspect = aspect;
 
-    // Portrait 9:16 mobile framing keeps foreground marble counter at bottom-center thumb reach,
-    // glowing brick oven center-back, glass showcase right, and mixer left!
+    // Portrait 9:16 mobile framing — slightly wider warm diorama composition showing marble slab,
+    // full brick oven arch, brass cooling racks, gleaming showcase, and delivery counter cleanly!
     if (aspect < 0.72) {
-      this.camera.fov = 50;
-      this.camera.position.set(0.36, 3.82, 5.55);
-      this.camera.lookAt(0.24, 1.00, -0.04);
+      this.camera.fov = 51;
+      this.baseCamPos.set(0.38, 3.88, 5.72);
+      this.baseCamTarget.set(0.24, 1.04, -0.06);
     } else if (aspect < 1.1) {
       this.camera.fov = 45;
-      this.camera.position.set(0.32, 3.60, 5.15);
-      this.camera.lookAt(0.20, 1.04, -0.08);
+      this.baseCamPos.set(0.34, 3.65, 5.25);
+      this.baseCamTarget.set(0.20, 1.06, -0.08);
     } else {
-      // Desktop widescreen framing
       this.camera.fov = 39;
-      this.camera.position.set(0.45, 3.48, 5.15);
-      this.camera.lookAt(0.22, 1.08, -0.10);
+      this.baseCamPos.set(0.45, 3.50, 5.20);
+      this.baseCamTarget.set(0.22, 1.08, -0.10);
     }
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Cinematic micro-camera framing glides smoothly toward active bakery station! */
+  public setCameraFocus(mode: CameraFocusMode, holdSeconds = 2.0): void {
+    this.camFocusMode = mode;
+    this.camFocusHoldTimer = holdSeconds;
+  }
+
+  /** Sweeps window sunlight angle & golden warmth from Dawn (0) -> Noon (0.5) -> Golden Hour (1.0) */
+  public setDayProgress(progress01: number): void {
+    this.dayProgress = Math.max(0, Math.min(1, progress01));
+    if (this.currentTheme !== 'light') return;
+
+    const p = this.dayProgress;
+    // Sweep sun across the left arched bakery window through the day
+    this.sunLight.position.set(
+      THREE.MathUtils.lerp(-5.2, -3.6, p),
+      THREE.MathUtils.lerp(6.4, 3.8, p),
+      THREE.MathUtils.lerp(3.8, 1.4, p)
+    );
+
+    const dawnCol = new THREE.Color('#FFF1D4');
+    const noonCol = new THREE.Color('#FFE5AE');
+    const goldenCol = new THREE.Color('#FFB969');
+    const sunCol = p < 0.5 ? dawnCol.clone().lerp(noonCol, p * 2) : noonCol.clone().lerp(goldenCol, (p - 0.5) * 2);
+    this.sunLight.color.copy(sunCol);
+
+    // Subtle sunbeam angle shift
+    this.sunbeams.forEach((b, i) => {
+      b.rotation.z = THREE.MathUtils.lerp(-0.56, -0.84, p) + i * 0.03;
+      const m = b.material as THREE.MeshBasicMaterial;
+      m.color.copy(sunCol);
+    });
   }
 
   public async loadAssets(): Promise<void> {
     const loader = new GLTFLoader();
     const texLoader = new THREE.TextureLoader();
 
-    const [lmTex, aoTex, dioramaGltf, doughGltf, pastriesGltf] = await Promise.all([
+    const [lmTex, aoTex, dioramaGltf, rawDoughsGltf, pastriesGltf] = await Promise.all([
       texLoader.loadAsync('./assets/textures/bakery_lightmap.png').catch(() => null),
       texLoader.loadAsync('./assets/textures/bakery_ao.png').catch(() => null),
       loader.loadAsync('./assets/models/bakery_diorama.glb'),
-      loader.loadAsync('./assets/models/hero_dough.glb'),
+      loader.loadAsync('./assets/models/raw_dough_shapes.glb'),
       loader.loadAsync('./assets/models/pastries_pack.glb'),
     ]);
 
@@ -289,21 +619,19 @@ export class BakeryScene {
       this.bakedAoMap = aoTex;
     }
 
-    // 1. Mount & Enhance Blender 4.5 Bakery Diorama with Baked Lightmaps + Rich Artisan PBR Materials
+    // 1. Mount Blender 4.5 Bakery Diorama + World-Space Triplanar Brick + Rich Tactile PBR Maps
     this.dioramaRoot = dioramaGltf.scene;
-    const brickSet = createBrickTextureSet();
     const marbleTex = createMarbleFlourTexture();
     const checkerTex = createCheckerTileTexture('#E3CBA8', '#AC5C38');
-    checkerTex.repeat.set(9.0, 9.0);
     const oakSet = createWoodTexture('#B5743E', '#75431C', '#D49A5E', 3.5, 3.5);
     const walnutSet = createWoodTexture('#62391E', '#3B1E0D', '#85512D', 3.5, 3.5);
     const ashSet = createWoodTexture('#D6A76C', '#9E713D', '#EBC48D', 3.0, 3.0);
     const plasterTex = createPlasterTexture('#F3E6D0', '#D4BEA0');
     const hearthTex = createPlasterTexture('#7E6B5B', '#4F4035');
     const cobbleTex = createPlasterTexture('#9C9184', '#6E6458');
+    const triplanarBrickMat = createTriplanarBrickMaterial(this.bakedAoMap, this.bakedLightmap);
 
     this.dioramaRoot.traverse((obj) => {
-      // Locate named station nodes (Blender Empty parents or joined station meshes)
       const n = obj.name;
       if (n === 'Wooden_Peel') this.peelNode = obj;
       if (n === 'Dough_Mixer_Hook') this.mixerHookNode = obj;
@@ -323,31 +651,29 @@ export class BakeryScene {
         this.emberBedMesh = obj;
       }
 
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const isArray = Array.isArray(obj.material);
+      const mats = isArray ? (obj.material as THREE.Material[]) : [obj.material as THREE.Material];
       const hasUv1 = Boolean(obj.geometry.attributes.uv1);
 
-      mats.forEach((rawMat) => {
-        if (!(rawMat instanceof THREE.MeshStandardMaterial)) return;
+      const updatedMats = mats.map((rawMat) => {
+        if (!(rawMat instanceof THREE.MeshStandardMaterial)) return rawMat;
         const mName = rawMat.name || '';
 
-        // Apply real Cycles Baked GI Lightmap & AO onto static stations with UVLightmap (TEXCOORD_1)
+        // Upgrade Brick Stone Oven to crisp World-Space Triplanar Masonry + Soot Arch shader!
+        if (mName.includes('Mat_Oven_Brick')) {
+          return triplanarBrickMat;
+        }
+
         if (hasUv1 && this.bakedAoMap && !mName.includes('Glass') && !mName.includes('Ember') && !mName.includes('Lantern')) {
           rawMat.aoMap = this.bakedAoMap;
           rawMat.aoMapIntensity = 0.48;
           if (this.bakedLightmap) {
             rawMat.lightMap = this.bakedLightmap;
-            rawMat.lightMapIntensity = 0.25;
+            rawMat.lightMapIntensity = 0.24;
           }
         }
 
-        if (mName.includes('Mat_Oven_Brick')) {
-          rawMat.map = brickSet.map;
-          rawMat.bumpMap = brickSet.bumpMap;
-          rawMat.bumpScale = 0.028;
-          rawMat.roughness = 0.80;
-          rawMat.metalness = 0.0;
-          rawMat.color.set('#FFFFFF');
-        } else if (mName.includes('Mat_Marble_Flour')) {
+        if (mName.includes('Mat_Marble_Flour')) {
           rawMat.map = marbleTex;
           rawMat.roughness = 0.26;
           rawMat.metalness = 0.0;
@@ -367,7 +693,7 @@ export class BakeryScene {
           rawMat.map = oakSet.map;
           rawMat.bumpMap = oakSet.bumpMap;
           rawMat.bumpScale = 0.014;
-          rawMat.roughness = 0.46;
+          rawMat.roughness = 0.48;
           rawMat.metalness = 0.0;
           rawMat.color.set('#FFFFFF');
           this.trimMats.push(rawMat);
@@ -375,7 +701,7 @@ export class BakeryScene {
           rawMat.map = walnutSet.map;
           rawMat.bumpMap = walnutSet.bumpMap;
           rawMat.bumpScale = 0.012;
-          rawMat.roughness = 0.40;
+          rawMat.roughness = 0.42;
           rawMat.metalness = 0.0;
           rawMat.color.set('#FFFFFF');
           this.trimMats.push(rawMat);
@@ -383,27 +709,28 @@ export class BakeryScene {
           rawMat.map = ashSet.map;
           rawMat.bumpMap = ashSet.bumpMap;
           rawMat.bumpScale = 0.01;
-          rawMat.roughness = 0.45;
+          rawMat.roughness = 0.46;
           rawMat.color.set('#FFFFFF');
         } else if (mName.includes('Mat_Antique_Brass')) {
-          rawMat.color.set('#E3B24D');
-          rawMat.metalness = 0.86;
-          rawMat.roughness = 0.24;
+          // Soft warm brushed antique brass (roughness 0.34 eliminates harsh white chrome bands!)
+          rawMat.color.set('#D9A443');
+          rawMat.metalness = 0.84;
+          rawMat.roughness = 0.34;
         } else if (mName.includes('Mat_Burnished_Copper')) {
-          rawMat.color.set('#D97848');
-          rawMat.metalness = 0.88;
-          rawMat.roughness = 0.22;
+          rawMat.color.set('#D47244');
+          rawMat.metalness = 0.86;
+          rawMat.roughness = 0.28;
         } else if (mName.includes('Mat_Cast_Iron')) {
           rawMat.color.set('#2C292A');
-          rawMat.metalness = 0.72;
-          rawMat.roughness = 0.54;
+          rawMat.metalness = 0.70;
+          rawMat.roughness = 0.56;
         } else if (mName.includes('Mat_Brushed_Steel')) {
-          rawMat.color.set('#D9DDE3');
-          rawMat.metalness = 0.90;
-          rawMat.roughness = 0.22;
+          rawMat.color.set('#D6DBE0');
+          rawMat.metalness = 0.88;
+          rawMat.roughness = 0.26;
         } else if (mName.includes('Mat_Cream_Enamel')) {
           rawMat.color.set('#F5E8D0');
-          rawMat.roughness = 0.24;
+          rawMat.roughness = 0.26;
           rawMat.metalness = 0.04;
         } else if (mName.includes('Mat_Hearth_Stone')) {
           rawMat.map = hearthTex;
@@ -417,17 +744,17 @@ export class BakeryScene {
           rawMat.roughness = 0.65;
         } else if (mName.includes('Mat_Gold_Ribbon')) {
           rawMat.color.set('#EBB73B');
-          rawMat.metalness = 0.45;
-          rawMat.roughness = 0.28;
+          rawMat.metalness = 0.42;
+          rawMat.roughness = 0.30;
         } else if (mName.includes('Mat_Rosemary_Herb')) {
           rawMat.color.set('#3E7334');
           rawMat.roughness = 0.72;
         } else if (mName.includes('Mat_Van_Cream')) {
           rawMat.color.set('#F5E6CB');
-          rawMat.roughness = 0.26;
+          rawMat.roughness = 0.28;
         } else if (mName.includes('Mat_Van_Sage')) {
           rawMat.color.set('#5A7F63');
-          rawMat.roughness = 0.30;
+          rawMat.roughness = 0.32;
         } else if (mName.includes('Mat_Tire_Rubber')) {
           rawMat.color.set('#232328');
           rawMat.roughness = 0.85;
@@ -442,9 +769,9 @@ export class BakeryScene {
         } else if (mName.includes('Mat_Showcase_Glass')) {
           rawMat.color.set('#EBF8FA');
           rawMat.transparent = true;
-          rawMat.opacity = 0.24;
-          rawMat.roughness = 0.06;
-          rawMat.metalness = 0.08;
+          rawMat.opacity = 0.22;
+          rawMat.roughness = 0.08;
+          rawMat.metalness = 0.06;
           rawMat.depthWrite = false;
           obj.castShadow = false;
         } else if (mName.includes('Mat_Oven_Embers')) {
@@ -456,9 +783,13 @@ export class BakeryScene {
           rawMat.emissive.set('#FFC15E');
           rawMat.emissiveIntensity = 1.2;
           this.lanternGlowMats.push(rawMat);
+          if (n.includes('Van')) this.vanHeadlightMats.push(rawMat);
         }
         rawMat.needsUpdate = true;
+        return rawMat;
       });
+
+      obj.material = isArray ? updatedMats : updatedMats[0];
     });
 
     if (this.peelNode) {
@@ -466,34 +797,35 @@ export class BakeryScene {
     }
     this.scene.add(this.dioramaRoot);
 
-    // 2. Extract Interactive Hero Dough Geometry (with Blender vertex color attributes!)
-    doughGltf.scene.traverse((obj) => {
-      if (obj instanceof THREE.Mesh && !this.heroDoughGeometry) {
-        this.heroDoughGeometry = obj.geometry;
+    // 2. Cache ALL 5 Sculpted Blender 4.5 Raw Dough Shapes!
+    rawDoughsGltf.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.name.startsWith('dough_')) {
+        const key = obj.name.replace('dough_', '') as DoughShapeKey;
+        this.rawDoughGeoms.set(key, obj.geometry);
       }
     });
 
-    if (this.heroDoughGeometry) {
-      const { material, uniforms } = createLiveDoughMaterial('#C47433');
+    const defaultGeom = this.rawDoughGeoms.get('boule') || Array.from(this.rawDoughGeoms.values())[0];
+    if (defaultGeom) {
+      const { material, uniforms } = createLiveDoughMaterial('#C47433', '#F5E7C6');
       this.counterDoughUniforms = uniforms;
-      this.counterDoughMesh = new THREE.Mesh(this.heroDoughGeometry, material);
+      this.counterDoughMesh = new THREE.Mesh(defaultGeom, material);
       this.counterDoughMesh.position.copy(this.counterDoughBasePos);
       this.counterDoughMesh.scale.setScalar(1.18);
       this.counterDoughMesh.castShadow = true;
       this.counterDoughMesh.receiveShadow = true;
       this.scene.add(this.counterDoughMesh);
 
-      // Prepare 4 live baking dough meshes positioned across the Multi-Deck Stone Oven slots!
       const deckPositions = [
-        new THREE.Vector3(-0.42, 1.03, -1.38), // Deck 1: Center stone hearth
-        new THREE.Vector3(-0.42, 1.40, -1.36), // Deck 2: Upper stone shelf
-        new THREE.Vector3(-1.54, 1.12, -1.42), // Deck 3: Left stone hearth pod
-        new THREE.Vector3(0.70, 1.12, -1.42),  // Deck 4: Right stone hearth pod
+        new THREE.Vector3(-0.42, 1.03, -1.36),
+        new THREE.Vector3(-0.42, 1.40, -1.34),
+        new THREE.Vector3(-1.54, 1.12, -1.40),
+        new THREE.Vector3(0.70, 1.12, -1.40),
       ];
       for (let i = 0; i < 4; i++) {
-        const res = createLiveDoughMaterial('#C47433');
+        const res = createLiveDoughMaterial('#C47433', '#F5E7C6');
         res.uniforms.uOvenHeat.value = 1.0;
-        const m = new THREE.Mesh(this.heroDoughGeometry, res.material);
+        const m = new THREE.Mesh(defaultGeom, res.material);
         m.position.copy(deckPositions[i]);
         m.scale.setScalar(0.95);
         m.visible = false;
@@ -504,11 +836,12 @@ export class BakeryScene {
           mesh: m,
           uniforms: res.uniforms,
           slotPos: deckPositions[i],
+          shapeKey: 'boule',
         });
       }
     }
 
-    // 3. Cache ALL 60 sculpted Blender 4.5 Halal Pastry 3D Meshes with rich golden-baked color depth!
+    // 3. Cache ALL 60 sculpted Blender 4.5 Halal Pastry 3D Meshes with rich linear golden-brown color depth!
     pastriesGltf.scene.traverse((obj) => {
       if (obj.name.startsWith('pastry_')) {
         const recipeId = obj.name.replace('pastry_', '');
@@ -519,7 +852,6 @@ export class BakeryScene {
             const mats = Array.isArray(child.material) ? child.material : [child.material];
             mats.forEach((m) => {
               if (m instanceof THREE.MeshStandardMaterial) {
-                // Convert authored sRGB culinary palette cleanly to rich appetizing linear golden-brown depth
                 m.color.convertSRGBToLinear();
                 m.needsUpdate = true;
               }
@@ -530,9 +862,7 @@ export class BakeryScene {
       }
     });
 
-    if (this.currentBranch) {
-      this.applyBranchSkin(this.currentBranch);
-    }
+    if (this.currentBranch) this.applyBranchSkin(this.currentBranch);
     this.setTheme(this.currentTheme);
     this.startLoop();
   }
@@ -541,41 +871,39 @@ export class BakeryScene {
     this.currentTheme = theme;
     const branch = this.currentBranch;
     if (theme === 'light') {
-      // Sunlit Morning Artisan Patisserie
       this.scene.background = new THREE.Color('#F7E8CE');
       if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.set('#F7E8CE');
-      this.scene.environmentIntensity = 0.62;
-      this.renderer.toneMappingExposure = 1.06;
-      this.hemiLight.color.set('#FFF6E3');
-      this.hemiLight.groundColor.set('#C9986B');
-      this.hemiLight.intensity = 1.0;
-      this.sunLight.color.set(branch ? branch.sunColorLight : '#FFE7B8');
-      this.sunLight.intensity = 2.5;
-      this.hearthLight.intensity = 2.6;
-      this.lanternLights.forEach((l) => (l.intensity = 0.35));
-      this.lanternGlowMats.forEach((m) => (m.emissiveIntensity = 0.9));
+      this.scene.environmentIntensity = 0.56;
+      this.renderer.toneMappingExposure = 1.05;
+      this.hemiLight.color.set('#FFF5E0');
+      this.hemiLight.groundColor.set('#BA8658');
+      this.hemiLight.intensity = 0.94;
+      this.sunLight.intensity = 2.48;
+      this.hearthLight.intensity = 2.8;
+      this.lanternLights.forEach((l) => (l.intensity = 0.30));
+      this.lanternGlowMats.forEach((m) => (m.emissiveIntensity = 0.85));
+      this.lanternHalos.forEach((h) => ((h.material as THREE.SpriteMaterial).opacity = 0.10));
+      if (this.ovenGlowHalo) (this.ovenGlowHalo.material as THREE.SpriteMaterial).opacity = 0.52;
       this.sunbeams.forEach((b) => (b.visible = true));
-      if (branch) {
-        this.wallMats.forEach((m) => m.color.set(branch.wallColorLight));
-      }
+      if (branch) this.wallMats.forEach((m) => m.color.set(branch.wallColorLight));
+      this.setDayProgress(this.dayProgress);
     } else {
-      // Warm Candle-Lantern Twilight Bakery (Cozy Dark Mode)
-      this.scene.background = new THREE.Color('#191B29');
-      if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.set('#191B29');
+      this.scene.background = new THREE.Color('#181A27');
+      if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.set('#181A27');
       this.scene.environmentIntensity = 0.22;
       this.renderer.toneMappingExposure = 1.04;
       this.hemiLight.color.set('#5C6C96');
       this.hemiLight.groundColor.set('#4D321E');
-      this.hemiLight.intensity = 0.45;
+      this.hemiLight.intensity = 0.44;
       this.sunLight.color.set('#8096CC');
-      this.sunLight.intensity = 0.65;
-      this.hearthLight.intensity = 4.6;
-      this.lanternLights.forEach((l) => (l.intensity = 2.4));
-      this.lanternGlowMats.forEach((m) => (m.emissiveIntensity = 3.2));
+      this.sunLight.intensity = 0.62;
+      this.hearthLight.intensity = 4.8;
+      this.lanternLights.forEach((l) => (l.intensity = 2.5));
+      this.lanternGlowMats.forEach((m) => (m.emissiveIntensity = 3.4));
+      this.lanternHalos.forEach((h) => ((h.material as THREE.SpriteMaterial).opacity = 0.68));
+      if (this.ovenGlowHalo) (this.ovenGlowHalo.material as THREE.SpriteMaterial).opacity = 0.85;
       this.sunbeams.forEach((b) => (b.visible = false));
-      if (branch) {
-        this.wallMats.forEach((m) => m.color.set(branch.wallColorDark));
-      }
+      if (branch) this.wallMats.forEach((m) => m.color.set(branch.wallColorDark));
     }
   }
 
@@ -588,11 +916,14 @@ export class BakeryScene {
       this.sunLight.color.set(branch.sunColorLight);
     }
     const newChecker = createCheckerTileTexture(branch.floorTileA, branch.floorTileB);
-    newChecker.repeat.set(9.0, 9.0);
     this.floorMats.forEach((m) => {
       if (m.map) m.map.dispose();
       m.map = newChecker;
       m.needsUpdate = true;
+    });
+    // Swap distinct 3D architectural hero prop kit for this branch!
+    this.branchPropGroups.forEach((grp, idx) => {
+      grp.visible = idx === branch.index;
     });
   }
 
@@ -613,24 +944,38 @@ export class BakeryScene {
 
   public setVanPresent(present: boolean): void {
     this.vanPresent = present;
-    this.vanTargetZ = present ? 0.58 : 3.9;
+    if (this.vanDepartTimer <= 0) {
+      this.vanTargetZ = present ? 0.58 : 4.2;
+    }
   }
 
-  /** Updates the interactive foreground Hero Dough on the marble slab */
+  /** Updates foreground Hero Dough shape (5 distinct Blender dough meshes!) & live scoring progress */
   public syncCounterDough(recipeId: string, shapeProgress: number, visible: boolean): void {
     if (!this.counterDoughMesh || !this.counterDoughUniforms) return;
     this.counterDoughMesh.visible = visible;
+
+    const targetShape = getDoughShapeForRecipe(recipeId);
+    if (targetShape !== this.counterDoughShape) {
+      const geom = this.rawDoughGeoms.get(targetShape);
+      if (geom) {
+        this.counterDoughMesh.geometry = geom;
+        this.counterDoughShape = targetShape;
+      }
+    }
+
     const recipe = RECIPE_MAP[recipeId];
     if (recipe) {
       this.counterDoughUniforms.uCrustTint.value.set(recipe.crustHex);
+      this.counterDoughUniforms.uAccentTint.value.set(recipe.glazeHex);
     }
     this.counterDoughUniforms.uScoreDepth.value = Math.min(1.0, shapeProgress);
     this.counterDoughUniforms.uBakeProgress.value = 0.0;
     this.counterDoughUniforms.uGlazeAmount.value = 0.0;
+    this.counterDoughUniforms.uSteamCrust.value = 0.0;
     this.counterDoughUniforms.uOvenHeat.value = 0.0;
   }
 
-  /** Updates all 4 live oven baking decks with real-time Oven Rise & Maillard Browning shader! */
+  /** Updates all 4 live oven baking decks with matching raw dough shapes, Maillard browning & Steam Crust sheen! */
   public syncOvenDecks(decks: OvenDeckState[]): void {
     for (let i = 0; i < this.ovenVisuals.length; i++) {
       const vis = this.ovenVisuals[i];
@@ -640,19 +985,30 @@ export class BakeryScene {
         continue;
       }
       vis.mesh.visible = true;
+      const shape = getDoughShapeForRecipe(st.recipeId);
+      if (shape !== vis.shapeKey) {
+        const g = this.rawDoughGeoms.get(shape);
+        if (g) {
+          vis.mesh.geometry = g;
+          vis.shapeKey = shape;
+        }
+      }
       const recipe = RECIPE_MAP[st.recipeId];
-      if (recipe) vis.uniforms.uCrustTint.value.set(recipe.crustHex);
+      if (recipe) {
+        vis.uniforms.uCrustTint.value.set(recipe.crustHex);
+        vis.uniforms.uAccentTint.value.set(recipe.glazeHex);
+      }
       vis.uniforms.uBakeProgress.value = st.progress;
       vis.uniforms.uScoreDepth.value = st.scoreQuality;
+      vis.uniforms.uSteamCrust.value = st.steamed ? 1.0 : 0.0;
       vis.uniforms.uOvenHeat.value = st.state === 'burned' ? 0.25 : 1.0;
-      vis.uniforms.uGlazeAmount.value = st.progress >= st.sweetStart && st.progress <= st.sweetEnd ? 0.75 : 0.0;
+      vis.uniforms.uGlazeAmount.value = st.progress >= st.sweetStart && st.progress <= st.sweetEnd ? 0.78 : 0.0;
     }
   }
 
-  /** Syncs real Blender 4.5 sculpted 3D pastries onto the gleaming glass showcase tiers */
+  /** Syncs real Blender 4.5 sculpted 3D pastries onto gleaming glass showcase tiers + tracks 3★ Mastery Shimmer */
   public syncShowcase(items: ShowcaseItem[]): void {
     const activeIds = new Set(items.map((it) => it.uid));
-    // Remove dispatched pastries
     for (const [uid, mesh] of this.showcaseMeshes.entries()) {
       if (!activeIds.has(uid)) {
         this.showcaseGroup.remove(mesh);
@@ -660,10 +1016,9 @@ export class BakeryScene {
       }
     }
 
-    // 18 showcase shelf slots across the 3 tiers inside Pastry_Showcase (Three.js X=+1.42, Z=+0.35)
+    this.showcaseMasteredPositions = [];
     const shelfHeights = [0.76, 0.99, 1.25];
-    const maxVisible = 18;
-    items.slice(0, maxVisible).forEach((item, idx) => {
+    items.slice(0, 18).forEach((item, idx) => {
       const shelf = Math.floor(idx / 6);
       const slot = idx % 6;
       const col = slot % 3;
@@ -673,6 +1028,10 @@ export class BakeryScene {
       const y = shelfHeights[shelf];
       const z = 0.35 + (row - 0.5) * 0.26 - shelf * 0.04;
 
+      if (item.masteryShimmer) {
+        this.showcaseMasteredPositions.push(new THREE.Vector3(x, y + 0.08, z));
+      }
+
       let mesh = this.showcaseMeshes.get(item.uid);
       if (!mesh) {
         const tpl = this.pastryTemplates.get(item.recipeId) || this.pastryTemplates.get('country_sourdough');
@@ -680,38 +1039,82 @@ export class BakeryScene {
         mesh = tpl.clone(true);
         mesh.position.set(x, y, z);
         mesh.rotation.y = (idx * 0.7) % (Math.PI * 2);
-        const baseScale = 0.78;
         mesh.scale.setScalar(0.01);
         this.showcaseGroup.add(mesh);
         this.showcaseMeshes.set(item.uid, mesh);
-        // Trigger bouncy squash-and-stretch pop!
-        this.popAnims.push({ obj: mesh, age: 0, duration: 0.38, baseScale });
+        this.popAnims.push({ obj: mesh, age: 0, duration: 0.38, baseScale: 0.78 });
       } else {
         mesh.position.lerp(new THREE.Vector3(x, y, z), 0.25);
       }
     });
   }
 
+  /** Launches animated 3D pastry arc from glass showcase -> cream box -> lid snap + ribbon bow -> Delivery Van! */
+  public triggerOrderBoxWrap(recipeId: string, isVan: boolean, vanDeparting: boolean): void {
+    this.setCameraFocus('showcase', 1.6);
+    const tpl = this.pastryTemplates.get(recipeId) || this.pastryTemplates.get('country_sourdough');
+    if (tpl) {
+      const flying = tpl.clone(true);
+      flying.scale.setScalar(0.84);
+      const startPos = new THREE.Vector3(1.42, 1.05, 0.35);
+      flying.position.copy(startPos);
+      this.scene.add(flying);
+      this.activeFlights.push({
+        pastryMesh: flying,
+        startPos,
+        boxPos: this.wrapBoxRestPos.clone().add(new THREE.Vector3(0, 0.08, 0)),
+        age: 0,
+        duration: 0.42,
+        isVan,
+        vanDepart: vanDeparting,
+        lidSnapped: false,
+      });
+    } else {
+      this.triggerOrderConfetti(isVan);
+    }
+  }
+
+  public triggerOvenSteamBurst(): void {
+    this.setCameraFocus('oven', 1.5);
+    const mouth = new THREE.Vector3(-0.42, 1.24, -1.02);
+    this.particles.emitSteamCurl(mouth, 18);
+    this.particles.emitGlazeSparkle(mouth, 12);
+  }
+
   public playPeelSlide(dir: 'push' | 'pull', glazed = false): void {
     this.peelAnimDir = dir;
     this.peelAnimTimer = 0;
+    this.setCameraFocus('oven', 1.6);
     if (dir === 'pull') {
       const rackPos = new THREE.Vector3(0.45, 1.15, -0.35);
-      this.particles.emitSteamCurl(rackPos, 10);
+      this.particles.emitSteamCurl(rackPos, 12);
       if (glazed) {
         this.glazeSweepTimer = 0.75;
-        this.particles.emitGlazeSparkle(rackPos, 20);
+        this.particles.emitGlazeSparkle(rackPos, 22);
       }
     }
   }
 
-  public triggerFlourPuff(worldPos?: THREE.Vector3): void {
+  public triggerFlourPuff(worldPos?: THREE.Vector3, isDrizzleOrPipe = false): void {
     this.counterSquishTarget = 1.0;
-    this.particles.emitFlourPuff(worldPos || this.counterDoughBasePos, 14);
+    this.setCameraFocus('counter', 1.4);
+    const pos = worldPos || this.counterDoughBasePos;
+    if (isDrizzleOrPipe) {
+      this.particles.emitGlazeSparkle(pos, 10);
+    } else {
+      this.particles.emitFlourPuff(pos, 14);
+    }
+    // Glide 3D Baker's Scoring Lame along touch point
+    this.lameTargetPos.set(
+      THREE.MathUtils.clamp(pos.x, -0.35, 0.35),
+      1.18,
+      THREE.MathUtils.clamp(pos.z, 0.88, 1.48)
+    );
+    this.lameActiveTimer = 0.45;
   }
 
   public triggerOrderConfetti(isVan: boolean): void {
-    const pos = isVan ? new THREE.Vector3(2.45, 1.25, 0.55) : new THREE.Vector3(1.55, 1.15, 1.15);
+    const pos = isVan ? new THREE.Vector3(2.35, 1.25, 0.58) : new THREE.Vector3(1.54, 1.15, 1.24);
     this.particles.emitWheatConfetti(pos, 26);
   }
 
@@ -723,12 +1126,20 @@ export class BakeryScene {
     };
   }
 
+  /** Projects each active 3D oven deck position to screen coordinates for floating Golden-Crust progress rings! */
+  public getOvenDeckScreenPositions(): { deckIndex: number; x: number; y: number }[] {
+    return this.ovenVisuals.map((ov) => {
+      const pt = this.projectToScreen(ov.slotPos.clone().add(new THREE.Vector3(0, 0.30, 0.14)));
+      return { deckIndex: ov.deckIndex, x: pt.x, y: pt.y };
+    });
+  }
+
   public getCounterScreenAnchor(): { x: number; y: number } {
-    return this.projectToScreen(new THREE.Vector3(0.0, 1.15, 1.18));
+    return this.projectToScreen(new THREE.Vector3(0.0, 1.18, 1.18));
   }
 
   public getOvenScreenAnchor(): { x: number; y: number } {
-    return this.projectToScreen(new THREE.Vector3(-0.42, 1.55, -1.25));
+    return this.projectToScreen(new THREE.Vector3(-0.42, 1.56, -1.20));
   }
 
   public getShowcaseScreenAnchor(): { x: number; y: number } {
@@ -737,8 +1148,6 @@ export class BakeryScene {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.onResize);
-
-    // Every touch start gets pointer capture and clean release even on OS cancel/blur
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
@@ -772,16 +1181,14 @@ export class BakeryScene {
     this.lastPointerPos.set(ev.clientX, ev.clientY);
     this.dragDistanceAccum = 0;
 
-    // Hit test world stations
     const ndc = this.getNdc(ev);
     this.raycaster.setFromCamera(ndc, this.camera);
 
-    // 1. Check if touching marble counter / foreground hero dough zone
     const hitPt = new THREE.Vector3();
     if (this.raycaster.ray.intersectPlane(this.doughHitPlane, hitPt)) {
-      if (Math.abs(hitPt.x) < 0.95 && hitPt.z > 0.45 && hitPt.z < 2.05) {
+      if (Math.abs(hitPt.x) < 0.98 && hitPt.z > 0.45 && hitPt.z < 2.1) {
         this.isDraggingDough = true;
-        this.callbacks.onDoughDragProgress(0.16, hitPt);
+        this.callbacks.onDoughDragProgress(0.14, hitPt, { dx: 0, dy: 0 });
         return;
       }
     }
@@ -801,11 +1208,11 @@ export class BakeryScene {
       this.raycaster.setFromCamera(ndc, this.camera);
       const hitPt = new THREE.Vector3();
       this.raycaster.ray.intersectPlane(this.doughHitPlane, hitPt);
-      this.callbacks.onDoughDragProgress(stepDist * 0.0058, hitPt);
+      this.callbacks.onDoughDragProgress(stepDist * 0.0058, hitPt, { dx, dy });
 
-      // Flick upward gesture slides shaped dough straight into the glowing brick oven!
+      // Flick upward slides shaped dough cleanly into brick stone oven
       const totalDy = this.pointerDownPos.y - ev.clientY;
-      if (totalDy > 62) {
+      if (totalDy > 68) {
         this.callbacks.onSlideToOvenGesture();
       }
     }
@@ -822,7 +1229,6 @@ export class BakeryScene {
     const ndc = this.getNdc(ev);
     this.raycaster.setFromCamera(ndc, this.camera);
 
-    // Check tap on live baking oven decks
     for (const ov of this.ovenVisuals) {
       if (!ov.mesh.visible) continue;
       if (this.raycaster.intersectObject(ov.mesh, true).length > 0) {
@@ -831,20 +1237,16 @@ export class BakeryScene {
       }
     }
 
-    // Broad region raycast against ground plane for generous 1-thumb mobile tap targets
     const pt = new THREE.Vector3();
     if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.1), pt)) {
-      // Oven zone (back-left/center)
       if (pt.z < -0.45 && pt.x > -1.8 && pt.x < 1.1) {
         this.callbacks.onOvenDeckTap(-1);
         return;
       }
-      // Delivery van / pass-through window (far right)
       if (pt.x > 2.15) {
         this.callbacks.onDeliveryVanTap();
         return;
       }
-      // Curved glass pastry showcase / boxing counter (right)
       if (pt.x > 0.85 && pt.z > -0.6 && pt.z < 1.75) {
         this.callbacks.onShowcaseTap();
         return;
@@ -856,9 +1258,7 @@ export class BakeryScene {
   };
 
   private onPointerCancel = (): void => {
-    if (this.activePointerId !== null) {
-      this.releasePointer(this.activePointerId);
-    }
+    if (this.activePointerId !== null) this.releasePointer(this.activePointerId);
   };
 
   private releasePointer(pointerId: number): void {
@@ -887,7 +1287,32 @@ export class BakeryScene {
   }
 
   private updateAnimations(dt: number): void {
-    // 1. Tactile hero dough squish recovery
+    // 1. Cinematic Micro-Camera Framing (silky spring-damped focus glide!)
+    if (this.camFocusHoldTimer > 0) {
+      this.camFocusHoldTimer = Math.max(0, this.camFocusHoldTimer - dt);
+      if (this.camFocusHoldTimer === 0) this.camFocusMode = 'overview';
+    }
+    const desiredPos = this.baseCamPos.clone();
+    const desiredTarget = this.baseCamTarget.clone();
+    if (this.camFocusMode === 'counter') {
+      desiredPos.add(new THREE.Vector3(-0.18, -0.18, -0.32));
+      desiredTarget.add(new THREE.Vector3(-0.16, -0.06, 0.34));
+    } else if (this.camFocusMode === 'oven') {
+      desiredPos.add(new THREE.Vector3(-0.28, -0.10, -0.38));
+      desiredTarget.add(new THREE.Vector3(-0.34, 0.14, -0.42));
+    } else if (this.camFocusMode === 'showcase') {
+      desiredPos.add(new THREE.Vector3(0.36, -0.06, -0.22));
+      desiredTarget.add(new THREE.Vector3(0.42, 0.04, 0.16));
+    }
+    // Gentle ambient breathing motion
+    desiredPos.x += Math.sin(this.elapsed * 0.45) * 0.03;
+    const camLerp = Math.min(1, dt * 3.2);
+    this.camCurPos.lerp(desiredPos, camLerp);
+    this.camCurTarget.lerp(desiredTarget, camLerp);
+    this.camera.position.copy(this.camCurPos);
+    this.camera.lookAt(this.camCurTarget);
+
+    // 2. Hero dough squish recovery & 3D Baker's Scoring Lame glide
     this.counterSquishTarget = Math.max(0, this.counterSquishTarget - dt * 5.2);
     if (this.counterDoughUniforms) {
       this.counterDoughUniforms.uSquish.value = THREE.MathUtils.lerp(
@@ -898,15 +1323,28 @@ export class BakeryScene {
       this.counterDoughUniforms.uTime.value = this.elapsed;
     }
 
-    // 2. Warm breathing brick-oven hearth ember light + shimmer
+    if (this.lameActiveTimer > 0) {
+      this.lameActiveTimer = Math.max(0, this.lameActiveTimer - dt);
+      this.bakerLameGroup.visible = true;
+      this.bakerLameGroup.position.lerp(this.lameTargetPos, Math.min(1, dt * 18));
+      this.bakerLameGroup.rotation.z = -0.45 + Math.sin(this.elapsed * 24) * 0.12;
+    } else {
+      this.bakerLameGroup.visible = false;
+    }
+
+    // 3. Breathing brick-oven hearth ember light & selective glow halo
     const hearthPulse = 1.0 + Math.sin(this.elapsed * 5.2) * 0.10 + Math.sin(this.elapsed * 11.7) * 0.05;
-    const baseHearth = this.currentTheme === 'dark' ? 4.6 : 2.6;
+    const baseHearth = this.currentTheme === 'dark' ? 4.8 : 2.8;
     this.hearthLight.intensity = baseHearth * hearthPulse * (this.rushActive ? 1.25 : 1.0);
     if (this.emberBedMesh && this.emberBedMesh.material instanceof THREE.MeshStandardMaterial) {
       this.emberBedMesh.material.emissiveIntensity = 2.4 * hearthPulse;
     }
+    if (this.ovenGlowHalo) {
+      const s = (this.rushActive ? 1.15 : 1.0) * (0.94 + hearthPulse * 0.08);
+      this.ovenGlowHalo.scale.set(1.25 * s, 0.78 * s, 1);
+    }
 
-    // Emit gentle rising oven embers & showcase steam curls
+    // Ambient oven embers, showcase steam, and 3★ Mastery Signature Butter-Glaze Shimmer!
     this.emberTick += dt;
     if (this.emberTick > 0.28) {
       this.emberTick = 0;
@@ -917,13 +1355,19 @@ export class BakeryScene {
       this.steamTick = 0;
       this.particles.emitSteamCurl(new THREE.Vector3(1.42, 1.05, 0.35), 2);
     }
+    this.shimmerTick += dt;
+    if (this.shimmerTick > 0.85 && this.showcaseMasteredPositions.length > 0) {
+      this.shimmerTick = 0;
+      const mp = this.showcaseMasteredPositions[Math.floor(Math.random() * this.showcaseMasteredPositions.length)];
+      this.particles.emitGlazeSparkle(mp, 3);
+    }
 
-    // 3. Spin spiral planetary dough mixer hook
+    // 4. Spin spiral planetary dough mixer hook
     if (this.mixerHookNode) {
       this.mixerHookNode.rotation.y += dt * this.mixerSpeed * (this.rushActive ? 1.5 : 1.0);
     }
 
-    // 4. Animate Wooden Baker's Peel sliding into / out of brick stone oven
+    // 5. Animate Wooden Baker's Peel
     if (this.peelNode && this.peelAnimDir !== 'idle') {
       this.peelAnimTimer += dt * 3.1;
       const p = Math.min(1, this.peelAnimTimer);
@@ -936,30 +1380,76 @@ export class BakeryScene {
       }
     }
 
-    // 5. Animate Butter-Glaze Sprayer sweep
+    // 6. Animate Butter-Glaze Sprayer sweep
     if (this.glazeSprayerNode && this.glazeSweepTimer > 0) {
       this.glazeSweepTimer = Math.max(0, this.glazeSweepTimer - dt);
       this.glazeSprayerNode.rotation.y = Math.sin(this.glazeSweepTimer * 12) * 0.26;
     }
 
-    // 6. Animate Miniature Artisan Delivery Van rolling to Express Drive-Thru Window
+    // 7. Animate 3D Pastry-to-Ribbon-Box Flights & Box Lid Snap -> Delivery Window Slide!
+    for (let i = this.activeFlights.length - 1; i >= 0; i--) {
+      const fl = this.activeFlights[i];
+      fl.age += dt;
+      const t = Math.min(1, fl.age / fl.duration);
+      const pos = fl.startPos.clone().lerp(fl.boxPos, t);
+      pos.y += Math.sin(t * Math.PI) * 0.62;
+      fl.pastryMesh.position.copy(pos);
+      fl.pastryMesh.rotation.y += dt * 7.0;
+
+      if (t >= 1) {
+        this.scene.remove(fl.pastryMesh);
+        this.wrapBoxSlideTimer = 0.85;
+        this.wrapBoxLidPivot.rotation.x = 0; // Snap lid closed!
+        this.wrapBoxRibbon.visible = true; // Pop golden satin ribbon bow!
+        this.triggerOrderConfetti(fl.isVan);
+        if (fl.vanDepart) {
+          this.vanDepartTimer = 1.65;
+        }
+        this.activeFlights.splice(i, 1);
+      }
+    }
+
+    if (this.wrapBoxSlideTimer > 0) {
+      this.wrapBoxSlideTimer = Math.max(0, this.wrapBoxSlideTimer - dt);
+      const prog = 1 - this.wrapBoxSlideTimer / 0.85;
+      // Slide wrapped ribbon box smoothly toward pass-through window, then reset open!
+      const slideX = Math.sin(Math.min(1, prog * 1.35) * Math.PI) * 0.72;
+      this.wrapBoxGroup.position.set(this.wrapBoxRestPos.x + slideX, this.wrapBoxRestPos.y, this.wrapBoxRestPos.z - slideX * 0.35);
+      if (this.wrapBoxSlideTimer === 0) {
+        this.wrapBoxGroup.position.copy(this.wrapBoxRestPos);
+        this.wrapBoxLidPivot.rotation.x = -1.65;
+        this.wrapBoxRibbon.visible = false;
+      }
+    }
+
+    // 8. Animate Vintage Artisan Delivery Van (flashes headlights & drives off when Van Order finishes!)
     if (this.deliveryVanNode) {
+      if (this.vanDepartTimer > 0) {
+        this.vanDepartTimer = Math.max(0, this.vanDepartTimer - dt);
+        this.vanTargetZ = -3.8; // Roll forward down cobblestone street!
+        const flash = Math.sin(this.elapsed * 26) > 0 ? 4.8 : 1.2;
+        this.vanHeadlightMats.forEach((m) => (m.emissiveIntensity = flash));
+        if (this.vanDepartTimer === 0) {
+          this.deliveryVanNode.position.z = 4.4;
+          this.vanTargetZ = this.vanPresent ? 0.58 : 4.2;
+          this.vanHeadlightMats.forEach((m) => (m.emissiveIntensity = 1.2));
+        }
+      }
       this.deliveryVanNode.position.z = THREE.MathUtils.lerp(
         this.deliveryVanNode.position.z,
         this.vanTargetZ,
-        Math.min(1, dt * 3.5)
+        Math.min(1, dt * 3.6)
       );
-      if (this.vanPresent) {
+      if (this.vanPresent && this.vanDepartTimer <= 0) {
         this.deliveryVanNode.position.y = Math.sin(this.elapsed * 7.5) * 0.008;
       }
     }
 
-    // 7. Squash-and-stretch pop animations on freshly stacked 3D showcase pastries
+    // 9. Squash-and-stretch pop animations on freshly stacked 3D showcase pastries
     for (let i = this.popAnims.length - 1; i >= 0; i--) {
       const anim = this.popAnims[i];
       anim.age += dt;
       const t = Math.min(1, anim.age / anim.duration);
-      // Elastic overshoot bounce
       const ease = 1 - Math.pow(1 - t, 3) * Math.cos(t * Math.PI * 2.2);
       const squashY = 1 + Math.sin(t * Math.PI * 2) * 0.22 * (1 - t);
       const squashXZ = 1 / Math.sqrt(Math.max(0.5, squashY));
@@ -974,10 +1464,10 @@ export class BakeryScene {
       }
     }
 
-    // 8. Morning Sun Rush warm sunbeam glow pulse
+    // 10. Sunbeam glow pulse
     this.sunbeams.forEach((b, i) => {
       const m = b.material as THREE.MeshBasicMaterial;
-      m.opacity = (this.rushActive ? 0.82 : 0.48) + Math.sin(this.elapsed * 1.4 + i) * 0.06;
+      m.opacity = (this.rushActive ? 0.80 : 0.46) + Math.sin(this.elapsed * 1.4 + i) * 0.06;
     });
 
     this.particles.update(dt, this.elapsed, this.rushActive);

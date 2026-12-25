@@ -3,7 +3,7 @@ import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { BakeryScene } from './engine/BakeryScene';
-import { GameController } from './game/GameController';
+import { GameController, getCraftGestureForRecipe } from './game/GameController';
 import { HudController } from './ui/HudController';
 import { playDualSplashSequence } from './ui/SplashController';
 import { asmrAudio } from './audio/asmrAudio';
@@ -54,8 +54,11 @@ async function bootstrap(): Promise<void> {
     onPeelAction: (dir, glazed) => {
       scene?.playPeelSlide(dir, glazed);
     },
-    onOrderDispatched: (isVan) => {
-      scene?.triggerOrderConfetti(isVan);
+    onSteamBurst: () => {
+      scene?.triggerOvenSteamBurst();
+    },
+    onOrderDispatched: (recipeId, isVan, vanDeparting) => {
+      scene?.triggerOrderBoxWrap(recipeId, isVan, vanDeparting);
     },
     onBranchChanged: (branch) => {
       scene?.applyBranchSkin(branch);
@@ -66,15 +69,19 @@ async function bootstrap(): Promise<void> {
       if (meta) meta.setAttribute('content', theme === 'dark' ? '#181A26' : '#FBF3E4');
       scene?.setTheme(theme);
     },
+    onDayProgressChanged: (progress01) => {
+      scene?.setDayProgress(progress01);
+    },
   });
 
   let pendingOfflineReport: Parameters<HudController['showOfflineModal']>[0] | null = null;
 
   scene = new BakeryScene(canvas, {
-    onDoughDragProgress: (delta, worldPos) => {
+    onDoughDragProgress: (delta, worldPos, dragVec) => {
       asmrAudio.unlock();
-      game.onDoughDrag(delta);
-      scene.triggerFlourPuff(worldPos);
+      game.onDoughDrag(delta, dragVec);
+      const gKind = getCraftGestureForRecipe(game.save.activeRecipeId).kind;
+      scene.triggerFlourPuff(worldPos, gKind === 'drizzle' || gKind === 'pipe');
     },
     onOvenDeckTap: (deckIdx) => {
       asmrAudio.unlock();
@@ -157,7 +164,7 @@ async function bootstrap(): Promise<void> {
     scene.syncOvenDecks(game.ovenDecks);
     scene.setRushMode(game.rushSecondsLeft > 0);
     scene.setVanPresent(game.hasVanOrder());
-    hud.updateLiveGauges();
+    hud.updateLiveGauges(scene.getOvenDeckScreenPositions());
   };
   requestAnimationFrame(simTick);
 }

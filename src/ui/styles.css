@@ -406,43 +406,43 @@ body,
   to   { transform: scale(1.03); filter: drop-shadow(0 0 16px rgba(255, 198, 70, 0.85)); }
 }
 
-/* ==================== MIDDLE STAGE: SCALLOPED ORDER TICKETS + BRASS OVEN DIAL ==================== */
+/* ==================== TOP HORIZONTAL ORDER TICKET RAIL (ZERO OVEN OCCLUSION!) ==================== */
+.orders-top-rail {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+  overflow: visible;
+}
+
 .hud-mid-stage {
   position: relative;
   flex: 1 1 auto;
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  padding-top: 4px;
+  justify-content: flex-end;
+  padding-top: 6px;
   pointer-events: none;
 }
 
-.orders-rail {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  pointer-events: none;
-  max-width: 126px;
-}
-
-/* Nano Banana Scalloped Parchment Bakery Order Ticket */
+/* Compact Scalloped Parchment Order Ticket on Top Kitchen Rail */
 .order-ticket {
   pointer-events: auto;
   position: relative;
-  width: 96px;
-  min-height: 98px;
-  padding: 15px 8px 8px;
+  width: 82px;
+  min-height: 82px;
+  padding: 12px 5px 6px;
   background-image: url('/assets/ui/parchment_ticket.png');
   background-size: 100% 100%;
   background-repeat: no-repeat;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   border: none;
   background-color: transparent;
   cursor: pointer;
-  filter: drop-shadow(0 4px 8px rgba(42, 24, 10, 0.34));
+  filter: drop-shadow(0 4px 8px rgba(42, 24, 10, 0.32));
   transition: transform 0.14s ease;
 }
 
@@ -460,10 +460,10 @@ body,
 }
 
 .order-ticket-tag {
-  font-size: 9px;
+  font-size: 8px;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   color: #8A4B1A;
 }
 
@@ -472,26 +472,150 @@ body,
 }
 
 .order-ticket img.order-pastry-img {
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   object-fit: contain;
 }
 
 .order-ticket-qty {
   font-family: Georgia, serif;
-  font-size: 12px;
+  font-size: 10.5px;
   font-weight: 800;
   color: #462510;
 }
 
 .order-ticket-cta {
-  font-size: 9.5px;
+  font-size: 8.5px;
   font-weight: 800;
   color: #FFF7E4;
   background: linear-gradient(180deg, #C8782B, #8E4A16);
   border: 1px solid #F2C96B;
   border-radius: 999px;
-  padding: 2px 8px;
+  padding: 1.5px 6px;
+}
+
+/* Interactive Artisan Steam Vent Lever Button */
+.steam-lever-btn {
+  pointer-events: auto;
+  margin-top: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 2px solid #FFF2C4;
+  background: linear-gradient(180deg, #4B859C, #2A5769);
+  color: #FFFDF8;
+  font-family: Georgia, serif;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  box-shadow: 0 3px 10px rgba(42, 87, 105, 0.55);
+  cursor: pointer;
+  animation: steamPulse 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes steamPulse {
+  from { transform: scale(0.98); box-shadow: 0 0 8px rgba(180, 232, 255, 0.5); }
+  to   { transform: scale(1.05); box-shadow: 0 0 16px rgba(210, 244, 255, 0.95); }
+}
+
+/* 3D-Projected Floating Golden-Crust Progress Rings above each active Oven Deck */
+.deck-rings-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 95;
+}
+
+.deck-float-ring {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(54, 29, 14, 0.84);
+  border: 2px solid #D9A441;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  cursor: pointer;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.42);
+}
+
+.deck-float-ring svg {
+  position: absolute;
+  inset: -2px;
+  width: 44px;
+  height: 44px;
+  transform: rotate(-90deg);
+}
+
+.deck-float-ring span {
+  font-family: Georgia, serif;
+  font-size: 10px;
+  font-weight: 800;
+  color: #FFF6DF;
+  z-index: 1;
+}
+
+.deck-float-ring.in-sweet {
+  border-color: #FFE066;
+  box-shadow: 0 0 14px rgba(255, 214, 72, 0.95);
+}
+
+.deck-float-ring.is-burned {
+  border-color: #E04B35;
+  background: rgba(128, 28, 16, 0.9);
+}
+
+/* Today's 3-Slot Curated Menu Switcher Bar */
+.featured-menu-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.menu-slot-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 999px;
+  border: 1.5px solid #C89652;
+  background: rgba(252, 244, 228, 0.9);
+  cursor: pointer;
+  transition: transform 0.1s ease;
+}
+
+html[data-theme='dark'] .menu-slot-chip {
+  background: rgba(38, 30, 27, 0.9);
+  border-color: #9C723C;
+}
+
+.menu-slot-chip.active {
+  border-color: #F2BE48;
+  background: linear-gradient(180deg, #9C5A25, #6B3914);
+  box-shadow: 0 2px 8px rgba(74, 43, 22, 0.42);
+}
+
+.menu-slot-chip img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.menu-slot-chip span {
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  max-width: 72px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-slot-chip.active span {
+  color: #FFF7E4;
 }
 
 .order-ticket.disabled-ticket .order-ticket-cta {

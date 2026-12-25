@@ -411,6 +411,73 @@ class BakeryAsmrAudio {
     g.connect(this.sfxGain);
     src.start(now, Math.random() * 2.0, 0.32);
   }
+
+  /** Pressurized artisan hearth Steam Vent hiss for crisp blistered crust */
+  public playSteamHiss(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1100, now);
+    bp.frequency.exponentialRampToValueAtTime(3600, now + 0.14);
+    bp.frequency.exponentialRampToValueAtTime(1500, now + 0.55);
+    bp.Q.value = 0.85;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.34, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now, Math.random() * 1.6, 0.58);
+  }
+
+  /** Soft velvety cream piping / warm honey drizzle pour foley */
+  public playCreamSwirl(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620, now);
+    bp.frequency.linearRampToValueAtTime(980, now + 0.10);
+    bp.Q.value = 2.4;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.26, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now, Math.random() * 2.0, 0.16);
+  }
+
+  /** Crisp bakery cardboard box lid snap & satin ribbon bow pull */
+  public playBoxSnap(): void {
+    if (!this.canPlaySfx() || !this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 920;
+    bp.Q.value = 2.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.42, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now, Math.random() * 2.0, 0.09);
+  }
 }
 
 export const asmrAudio = new BakeryAsmrAudio();

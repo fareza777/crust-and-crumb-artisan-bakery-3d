@@ -106,6 +106,7 @@ export interface OvenDeckState {
   state: 'empty' | 'baking' | 'burned';
   sweetStart: number;
   sweetEnd: number;
+  steamed: boolean; // True when player triggered the Artisan Steam Vent Lever (+20% crisp crust bonus!)
 }
 
 export interface ShowcaseItem {
@@ -114,6 +115,7 @@ export interface ShowcaseItem {
   quality: 'perfect' | 'good';
   value: number;
   glazed: boolean;
+  masteryShimmer?: boolean; // 3-Star+ Mastery Signature Glaze Shimmer!
   placedAt: number;
 }
 
@@ -160,6 +162,7 @@ export interface SaveStateV1 {
   coins: number;
   stars: number;
   activeRecipeId: string;
+  featuredMenuIds: string[]; // Up to 3 curated active recipes for Today's Showcase Menu!
   currentBranchIndex: number;
   unlockedBranches: number[];
   unlockedRecipes: string[];
