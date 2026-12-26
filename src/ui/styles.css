@@ -1,5 +1,5 @@
 :root {
-  --banner-height: 54px;
+  --banner-height: 68px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
@@ -1687,7 +1687,7 @@ html[data-theme='dark'] .counter-action-strip {
 }
 
 .onb-guide-card.dock-bottom {
-  bottom: calc(var(--banner-height) + var(--safe-bottom) + 8px);
+  bottom: calc(var(--safe-bottom) + 18px);
 }
 
 .onb-card-pointer {

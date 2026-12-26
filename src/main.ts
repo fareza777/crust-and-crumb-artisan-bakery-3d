@@ -160,19 +160,22 @@ async function bootstrap(): Promise<void> {
   // 1. Play Dual Sequential Splashes at full 60 FPS (1. Crust & Crumb Emblem -> 2. F7 Developer Official Silent Video)
   await playDualSplashSequence(splashRoot, preloadPromise);
 
-  // 2. Render first crisp 3D bakery frame immediately, then show safe-area AdMob Banner AFTER splashes!
+  // 2. Render first crisp 3D bakery frame immediately!
   scene.setPaused(false);
   scene.renderFrame(0.016);
-  if (!game.save.removeAdsPurchased) {
-    void adMobService.showSafeBanner();
-  }
 
-  // 3. Show crystal-clear 6-Step Interactive Spotlight Onboarding on first launch (or v3 tour upgrade!), or Offline Earnings!
-  if (!game.save.onboardingDone || (game.save.onboardingVersion || 0) < 3) {
+  // 3. Show crystal-clear 6-Step Interactive Spotlight Onboarding banner-free on first launch,
+  //    otherwise show safe-area AdMob Banner & Offline Earnings cleanly!
+  if (!game.save.onboardingDone || (game.save.onboardingVersion || 0) < 4) {
     hud.showOnboardingIfNeeded();
-  } else if (pendingOfflineReport) {
-    hud.showOfflineModal(pendingOfflineReport);
-    pendingOfflineReport = null;
+  } else {
+    if (!game.save.removeAdsPurchased) {
+      void adMobService.showSafeBanner();
+    }
+    if (pendingOfflineReport) {
+      hud.showOfflineModal(pendingOfflineReport);
+      pendingOfflineReport = null;
+    }
   }
 
   // 4. Single Unified 60 FPS Simulation + Three.js Render Loop (ZERO duplicate RAF loops!)

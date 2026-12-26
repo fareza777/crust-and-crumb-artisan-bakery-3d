@@ -106,7 +106,7 @@ export class HudController {
   }
 
   public showOnboardingIfNeeded(): void {
-    if ((!this.game.save.onboardingDone || (this.game.save.onboardingVersion || 0) < 3) && !this.activeModal) {
+    if ((!this.game.save.onboardingDone || (this.game.save.onboardingVersion || 0) < 4) && !this.activeModal) {
       this.onboardingStep = 0;
       this.openModal('onboarding');
     }
@@ -125,8 +125,11 @@ export class HudController {
   public openModal(kind: ModalKind): void {
     this.activeModal = kind;
     // Pause background 3D WebGL scene when opaque full-screen modals (or 3D Turntable) are open for silky 60 FPS on mobile!
-    // Keep 3D bakery LIVE during interactive spotlight onboarding so player sees the glowing hearth & dough!
+    // Keep 3D bakery LIVE during interactive spotlight onboarding & hide AdMob banner so onboarding has ZERO overlap!
     this.onPauseScene?.(Boolean(kind && kind !== 'onboarding'));
+    if (kind === 'onboarding') {
+      void adMobService.hideBanner();
+    }
     // Re-render HUD immediately so gameplay overlays like .gesture-coach hide cleanly behind onboarding/modals!
     this.renderHud();
     this.renderModal();
@@ -134,12 +137,20 @@ export class HudController {
 
   public closeModal(): void {
     asmrAudio.playUiWoodTap();
+    const wasOnboarding = this.activeModal === 'onboarding';
     if (this.activeTurntable) {
       this.activeTurntable.dispose();
       this.activeTurntable = null;
     }
     this.activeModal = null;
     this.onPauseScene?.(false);
+    if (wasOnboarding) {
+      const slot = document.getElementById('ad-banner-slot');
+      if (slot) slot.style.display = '';
+      if (!this.game.save.removeAdsPurchased) {
+        void adMobService.showSafeBanner();
+      }
+    }
     this.renderHud();
     this.renderModal();
   }
@@ -1389,6 +1400,10 @@ export class HudController {
         ? `<div class="onb-card-pointer point-up" style="left:${arrowLeft}px"></div>`
         : `<div class="onb-card-pointer point-down" style="left:${arrowLeft}px"></div>`;
 
+    const slot = document.getElementById('ad-banner-slot');
+    if (slot) slot.style.display = this.activeModal === 'onboarding' ? 'none' : '';
+    const onbDockBottom = this.activeModal === 'onboarding';
+    void onbDockBottom;
     const rx = Math.round(rect.left);
     const ry = Math.round(rect.top);
     const rw = Math.round(rect.width);

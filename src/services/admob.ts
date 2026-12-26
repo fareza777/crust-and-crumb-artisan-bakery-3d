@@ -81,7 +81,7 @@ class AdMobService {
       document.documentElement.style.setProperty('--banner-height', '0px');
     } else {
       slot.classList.remove('ads-removed');
-      document.documentElement.style.setProperty('--banner-height', '54px');
+      document.documentElement.style.setProperty('--banner-height', '68px');
       if (!Capacitor.isNativePlatform()) {
         slot.innerHTML = `<div class="ad-slot-placeholder"><span>AdMob Adaptive Banner · Clears Android Navigation Bar</span></div>`;
       } else {
