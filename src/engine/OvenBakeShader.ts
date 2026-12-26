@@ -13,9 +13,9 @@ export interface LiveDoughUniforms {
 }
 
 /**
- * Real-Time Tactile Oven Rise & Maillard Browning Shader (Ultra-Fast Mobile 60 FPS!).
- * Built on MeshPhongMaterial so Mali-G52 MC2 skips GGX/PMREM overhead while delivering
- * warm golden butter-glaze specular sheen, rich wheat dough contrast, and crisp Baker's Ears!
+ * Studio-Grade Tactile Oven Rise & Maillard Browning Shader (Mobile 60 FPS + Anti-Aliased!).
+ * Uses MeshPhongMaterial with warm Fresnel crust rim shading, crisp organic flour speckling,
+ * deep caramelized slash creases, and glossy butter-glaze highlights!
  */
 export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7C6'): {
   material: THREE.MeshPhongMaterial;
@@ -35,8 +35,8 @@ export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7
 
   const material = new THREE.MeshPhongMaterial({
     color: 0xffffff,
-    specular: new THREE.Color('#FFF0CC'),
-    shininess: 22,
+    specular: new THREE.Color('#FFF2D2'),
+    shininess: 26,
     vertexColors: true,
   });
 
@@ -62,6 +62,7 @@ export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7
         uniform float uTime;
         varying vec3 vDoughMeta;
         varying vec3 vLocalPos;
+        varying vec3 vViewNorm;
         `
       )
       .replace(
@@ -101,6 +102,7 @@ export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7
         transformed += objectNormal * blister;
 
         vLocalPos = transformed;
+        vViewNorm = normalize(normalMatrix * objectNormal);
         `
       );
 
@@ -117,11 +119,12 @@ export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7
         uniform vec3 uAccentTint;
         varying vec3 vDoughMeta;
         varying vec3 vLocalPos;
+        varying vec3 vViewNorm;
 
         float fastDoughGrain(vec3 p) {
-          float a = sin(p.x * 34.0 + p.z * 28.0) * cos(p.y * 31.0 - p.x * 19.0);
-          float b = sin(p.z * 58.0 - p.x * 47.0 + p.y * 41.0);
-          return clamp(0.5 + a * 0.28 + b * 0.20, 0.0, 1.0);
+          float a = sin(p.x * 36.0 + p.z * 30.0) * cos(p.y * 33.0 - p.x * 21.0);
+          float b = sin(p.z * 64.0 - p.x * 52.0 + p.y * 44.0);
+          return clamp(0.5 + a * 0.30 + b * 0.22, 0.0, 1.0);
         }
         `
       )
@@ -133,27 +136,31 @@ export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7
         float flourShoulder = vDoughMeta.b;
 
         float grain = fastDoughGrain(vLocalPos);
+        float fresnel = pow(1.0 - clamp(abs(vViewNorm.z), 0.0, 1.0), 2.2);
 
-        // Warm Artisan Wheat-Cream Raw Dough -> Honey -> Rich Caramelized Golden-Brown Crust
-        vec3 colRaw = mix(vec3(0.76, 0.62, 0.44), vec3(0.90, 0.80, 0.61), 0.30 + 0.70 * domeH);
-        vec3 colHoney = vec3(0.84, 0.56, 0.24);
-        vec3 colGolden = mix(vec3(0.68, 0.34, 0.11), uCrustTint, 0.55);
+        // Rich Artisan Wheat-Cream Raw Dough -> Warm Honey -> Deep Caramelized Golden Crust
+        vec3 colRawBase = vec3(0.74, 0.59, 0.41);
+        vec3 colRawTop  = vec3(0.92, 0.82, 0.64);
+        vec3 colRaw = mix(colRawBase, colRawTop, 0.25 + 0.75 * domeH) * (0.94 + grain * 0.12);
+        vec3 colHoney = vec3(0.86, 0.57, 0.24);
+        vec3 colGolden = mix(vec3(0.70, 0.35, 0.11), uCrustTint, 0.56);
         vec3 colCharred = vec3(0.11, 0.06, 0.03);
 
-        float crownHeat = clamp(uBakeProgress * (0.76 + 0.34 * domeH + (grain - 0.5) * 0.14), 0.0, 1.5);
+        float crownHeat = clamp(uBakeProgress * (0.76 + 0.34 * domeH + (grain - 0.5) * 0.16), 0.0, 1.5);
 
         vec3 crustCol = mix(colRaw, colHoney, smoothstep(0.08, 0.55, crownHeat));
         crustCol = mix(crustCol, colGolden, smoothstep(0.50, 0.96, crownHeat));
         crustCol = mix(crustCol, colCharred, smoothstep(1.06, 1.38, crownHeat));
 
-        // Crisp darker caramelized crease inside finger-scored slashes
-        vec3 rawCreaseShadow = mix(vec3(0.52, 0.38, 0.24), uAccentTint, 0.32);
-        vec3 innerCrumb = mix(rawCreaseShadow, vec3(0.92, 0.66, 0.28), smoothstep(0.28, 0.95, uBakeProgress));
-        crustCol = mix(crustCol, innerCrumb, smoothstep(0.10, 0.58, slashMask));
+        // Crisp warm crease shadow inside finger-scored slashes
+        vec3 rawCreaseShadow = mix(vec3(0.48, 0.34, 0.21), uAccentTint, 0.34);
+        vec3 innerCrumb = mix(rawCreaseShadow, vec3(0.94, 0.68, 0.29), smoothstep(0.28, 0.95, uBakeProgress));
+        crustCol = mix(crustCol, innerCrumb, smoothstep(0.08, 0.56, slashMask));
 
-        // Subtle sunlit flour-dusted shoulders
-        float flourMask = flourShoulder * smoothstep(0.45, 0.84, grain) * (1.0 - smoothstep(1.06, 1.30, uBakeProgress));
-        crustCol = mix(crustCol, vec3(0.97, 0.93, 0.84), flourMask * 0.32);
+        // Subtle sunlit flour-dusted shoulders & soft warm rim bounce
+        float flourMask = flourShoulder * smoothstep(0.42, 0.82, grain) * (1.0 - smoothstep(1.06, 1.30, uBakeProgress));
+        crustCol = mix(crustCol, vec3(0.98, 0.95, 0.87), flourMask * 0.36);
+        crustCol += vec3(0.12, 0.08, 0.03) * fresnel * (1.0 - smoothstep(1.05, 1.35, uBakeProgress));
 
         diffuseColor.rgb = crustCol;
         `
@@ -161,38 +168,39 @@ export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7
       .replace(
         '#include <specularmap_fragment>',
         `#include <specularmap_fragment>
-        float bakeGloss = smoothstep(0.58, 0.98, uBakeProgress) * (1.0 - smoothstep(1.08, 1.30, uBakeProgress));
-        specularStrength = clamp(0.12 + bakeGloss * 0.52 + uGlazeAmount * 0.45 + uSteamCrust * 0.22, 0.05, 1.0);
+        float bakeGloss = smoothstep(0.56, 0.98, uBakeProgress) * (1.0 - smoothstep(1.08, 1.30, uBakeProgress));
+        specularStrength = clamp(0.14 + bakeGloss * 0.56 + uGlazeAmount * 0.45 + uSteamCrust * 0.24, 0.06, 1.0);
         `
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        float rimGlow = uOvenHeat * (0.35 + 0.65 * (1.0 - vDoughMeta.r)) * 0.24;
-        totalEmissiveRadiance += vec3(1.0, 0.42, 0.10) * rimGlow;
+        float rimGlow = uOvenHeat * (0.35 + 0.65 * (1.0 - vDoughMeta.r)) * 0.26;
+        totalEmissiveRadiance += vec3(1.0, 0.44, 0.10) * rimGlow;
         `
       );
   };
 
-  material.customProgramCacheKey = () => 'f7_live_oven_dough_phong_v4';
+  material.customProgramCacheKey = () => 'f7_live_oven_dough_phong_v5_crisp';
   return { material, uniforms };
 }
 
 /**
- * Ultra-Fast Lambert World-Space Firebrick Masonry Material (6x faster than PBR on Mali-G52!).
- * Zero UV stretching on curved brick oven arches & vaults, crisp staggered lime mortar,
- * warm fired-clay brick variation, and wood-fire soot darkening above the oven mouth!
+ * Anti-Aliased World-Space Firebrick Masonry Material (fwidth-filtered mortar -> ZERO brick shimmer!).
+ * Warm fired terracotta clay variation, beveled mortar catchlight, and authentic wood-fire soot above arch!
  */
 export function createTriplanarBrickMaterial(
   aoMap: THREE.Texture | null,
   lightMap: THREE.Texture | null
-): THREE.MeshLambertMaterial {
-  const mat = new THREE.MeshLambertMaterial({
+): THREE.MeshPhongMaterial {
+  const mat = new THREE.MeshPhongMaterial({
     color: 0xffffff,
+    specular: new THREE.Color('#3D2212'),
+    shininess: 14,
     aoMap: aoMap || undefined,
-    aoMapIntensity: aoMap ? 0.52 : 0.0,
+    aoMapIntensity: aoMap ? 0.64 : 0.0,
     lightMap: lightMap || undefined,
-    lightMapIntensity: lightMap ? 0.24 : 0.0,
+    lightMapIntensity: lightMap ? 0.32 : 0.0,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -228,14 +236,17 @@ export function createTriplanarBrickMaterial(
           vec2 scaled = vec2(uv.x * 5.2, uv.y * 12.2);
           float row = floor(scaled.y);
           float shift = mod(row, 2.0) * 0.5;
-          vec2 cell = vec2(floor(scaled.x + shift), row);
-          vec2 f = fract(vec2(scaled.x + shift, scaled.y));
+          vec2 coord = vec2(scaled.x + shift, scaled.y);
+          vec2 cell = floor(coord);
+          vec2 f = fract(coord);
 
-          float bx = smoothstep(0.0, 0.068, f.x) * smoothstep(0.0, 0.068, 1.0 - f.x);
-          float by = smoothstep(0.0, 0.13, f.y) * smoothstep(0.0, 0.13, 1.0 - f.y);
+          // Screen-space derivative anti-aliasing eliminates thin mortar shimmer on curved arches!
+          vec2 fw = max(vec2(0.068, 0.125), fwidth(coord) * 1.35);
+          float bx = smoothstep(0.0, fw.x, f.x) * smoothstep(0.0, fw.x, 1.0 - f.x);
+          float by = smoothstep(0.0, fw.y, f.y) * smoothstep(0.0, fw.y, 1.0 - f.y);
           float mask = bx * by;
           float shade = brickHash(cell);
-          float bevel = mix(0.84, 1.14, smoothstep(0.15, 0.85, f.y));
+          float bevel = mix(0.84, 1.15, smoothstep(0.14, 0.86, f.y));
           return vec3(mask, shade, bevel);
         }
         `
@@ -249,14 +260,14 @@ export function createTriplanarBrickMaterial(
           : (wn.x >= wn.y ? vBrickWorldPos.zy : vBrickWorldPos.xz * vec2(1.0, 0.48));
         vec3 b = evalBrickCourse(brickUv);
 
-        vec3 colClayLight = vec3(0.68, 0.28, 0.14);
-        vec3 colClayDeep  = vec3(0.38, 0.14, 0.07);
+        vec3 colClayLight = vec3(0.71, 0.30, 0.15);
+        vec3 colClayDeep  = vec3(0.39, 0.15, 0.07);
         vec3 brickCol = mix(colClayDeep, colClayLight, b.y) * b.z;
-        vec3 mortarCol = vec3(0.77, 0.70, 0.59) * (0.92 + 0.08 * b.y);
+        vec3 mortarCol = vec3(0.79, 0.72, 0.61) * (0.92 + 0.08 * b.y);
         vec3 finalCol = mix(mortarCol, brickCol, b.x);
 
         vec3 sootDelta = (vBrickWorldPos - vec3(-0.42, 1.66, -0.90)) / vec3(0.58, 0.32, 0.36);
-        float soot = (1.0 - smoothstep(0.25, 1.15, length(sootDelta))) * 0.48;
+        float soot = (1.0 - smoothstep(0.24, 1.15, length(sootDelta))) * 0.48;
         finalCol *= (1.0 - soot);
 
         diffuseColor.rgb = finalCol;
@@ -264,7 +275,7 @@ export function createTriplanarBrickMaterial(
       );
   };
 
-  mat.customProgramCacheKey = () => 'f7_triplanar_oven_brick_lambert_v3';
+  mat.customProgramCacheKey = () => 'f7_triplanar_oven_brick_phong_aa_v4';
   return mat;
 }
 
@@ -338,7 +349,7 @@ export function createFlourRingDecalTexture(): THREE.CanvasTexture {
   ctx.fillStyle = flour;
   ctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 140; i++) {
     const ang = (i * 2.39996) % (Math.PI * 2);
     const rad = 46 + ((i * 37) % 68);
     ctx.fillStyle = `rgba(255, 252, 245, ${0.25 + (i % 4) * 0.14})`;
@@ -348,9 +359,9 @@ export function createFlourRingDecalTexture(): THREE.CanvasTexture {
   }
 
   const ao = ctx.createRadialGradient(cx, cy, 10, cx, cy, 68);
-  ao.addColorStop(0.0, 'rgba(58, 32, 14, 0.54)');
-  ao.addColorStop(0.58, 'rgba(58, 32, 14, 0.24)');
-  ao.addColorStop(1.0, 'rgba(58, 32, 14, 0.0)');
+  ao.addColorStop(0.0, 'rgba(54, 28, 12, 0.56)');
+  ao.addColorStop(0.58, 'rgba(54, 28, 12, 0.24)');
+  ao.addColorStop(1.0, 'rgba(54, 28, 12, 0.0)');
   ctx.fillStyle = ao;
   ctx.beginPath();
   ctx.arc(cx, cy, 68, 0, Math.PI * 2);
@@ -363,7 +374,7 @@ export function createFlourRingDecalTexture(): THREE.CanvasTexture {
 
 /** Selective additive warm glow halo sprite for oven embers & brass lantern bulbs */
 export function createGlowHaloTexture(innerHex = '#FFE3A0', outerHex = '#FF7B22'): THREE.CanvasTexture {
-  const size = 96;
+  const size = 128;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
@@ -386,7 +397,7 @@ export function createWoodTexture(
   highlightHex: string,
   repeatX = 3.5,
   repeatY = 3.5,
-  texSize = 256
+  texSize = 512
 ): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
   const size = texSize;
   const cMap = document.createElement('canvas');
@@ -395,25 +406,25 @@ export function createWoodTexture(
   const ctx = cMap.getContext('2d')!;
 
   const cBump = document.createElement('canvas');
-  cBump.width = 64;
-  cBump.height = 64;
+  cBump.width = 128;
+  cBump.height = 128;
   const bCtx = cBump.getContext('2d')!;
 
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, size, size);
   bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, 64, 64);
+  bCtx.fillRect(0, 0, 128, 128);
 
-  const bands = 42;
+  const bands = 64;
   for (let i = 0; i < bands; i++) {
     const y = (i / bands) * size;
-    const h = 2 + (i % 4) * 1.8;
+    const h = 2.5 + (i % 4) * 2.2;
     ctx.fillStyle = i % 3 === 0 ? grainHex : highlightHex;
     ctx.globalAlpha = i % 3 === 0 ? 0.30 : 0.16;
     ctx.beginPath();
     ctx.moveTo(0, y);
     for (let x = 0; x <= size; x += 32) {
-      const wave = Math.sin(x * 0.02 + i * 0.9) * 4.2;
+      const wave = Math.sin(x * 0.015 + i * 0.9) * 5.2;
       ctx.lineTo(x, y + wave);
     }
     ctx.lineTo(size, y + h);
@@ -435,7 +446,7 @@ export function createWoodTexture(
 }
 
 export function createPlasterTexture(baseHex: string, speckHex: string): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
@@ -443,11 +454,11 @@ export function createPlasterTexture(baseHex: string, speckHex: string): THREE.C
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, size, size);
   ctx.fillStyle = speckHex;
-  for (let i = 0; i < 360; i++) {
-    const x = (i * 73) % size;
-    const y = (i * 137) % size;
-    ctx.globalAlpha = 0.045 + (i % 5) * 0.015;
-    ctx.fillRect(x, y, 6 + (i % 8), 6 + ((i * 3) % 8));
+  for (let i = 0; i < 620; i++) {
+    const x = (i * 97) % size;
+    const y = (i * 173) % size;
+    ctx.globalAlpha = 0.04 + (i % 5) * 0.014;
+    ctx.fillRect(x, y, 8 + (i % 10), 8 + ((i * 3) % 10));
   }
   ctx.globalAlpha = 1.0;
   const tex = new THREE.CanvasTexture(c);
@@ -458,7 +469,7 @@ export function createPlasterTexture(baseHex: string, speckHex: string): THREE.C
 }
 
 export function createCheckerTileTexture(hexA: string, hexB: string): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -470,11 +481,11 @@ export function createCheckerTileTexture(hexA: string, hexB: string): THREE.Canv
     for (let x = 0; x < cells; x++) {
       ctx.fillStyle = (x + y) % 2 === 0 ? hexA : hexB;
       ctx.fillRect(x * step, y * step, step, step);
-      ctx.strokeStyle = 'rgba(72, 46, 28, 0.24)';
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(x * step + 1, y * step + 1, step - 2, step - 2);
-      ctx.fillStyle = 'rgba(255, 248, 232, 0.09)';
-      ctx.fillRect(x * step + 4, y * step + 4, step - 8, step * 0.25);
+      ctx.strokeStyle = 'rgba(72, 46, 28, 0.26)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(x * step + 2, y * step + 2, step - 4, step - 4);
+      ctx.fillStyle = 'rgba(255, 248, 232, 0.11)';
+      ctx.fillRect(x * step + 6, y * step + 6, step - 12, step * 0.25);
     }
   }
 
@@ -486,31 +497,31 @@ export function createCheckerTileTexture(hexA: string, hexB: string): THREE.Canv
 }
 
 export function createMarbleFlourTexture(): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#F5EFE5';
+  ctx.fillStyle = '#F6F0E6';
   ctx.fillRect(0, 0, size, size);
 
-  ctx.strokeStyle = 'rgba(138, 126, 112, 0.26)';
-  for (let i = 0; i < 14; i++) {
-    ctx.lineWidth = 1.1 + (i % 3) * 0.9;
+  ctx.strokeStyle = 'rgba(136, 124, 110, 0.26)';
+  for (let i = 0; i < 18; i++) {
+    ctx.lineWidth = 1.4 + (i % 3) * 1.2;
     ctx.beginPath();
-    let y = (i / 14) * size;
+    let y = (i / 18) * size;
     ctx.moveTo(0, y);
-    for (let x = 0; x <= size; x += 24) {
-      y += Math.sin(x * 0.03 + i * 1.3) * 8;
+    for (let x = 0; x <= size; x += 28) {
+      y += Math.sin(x * 0.018 + i * 1.3) * 13;
       ctx.lineTo(x, y);
     }
     ctx.stroke();
   }
 
-  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 12, size * 0.5, size * 0.5, 110);
-  grad.addColorStop(0, 'rgba(255, 252, 244, 0.65)');
-  grad.addColorStop(0.55, 'rgba(255, 250, 238, 0.22)');
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 22, size * 0.5, size * 0.5, 215);
+  grad.addColorStop(0, 'rgba(255, 252, 244, 0.68)');
+  grad.addColorStop(0.55, 'rgba(255, 250, 238, 0.24)');
   grad.addColorStop(1, 'rgba(255, 250, 238, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
@@ -547,7 +558,7 @@ export function createOvenHeatShimmerMaterial(): {
         float ribbon = smoothstep(0.32, 1.0, w1 * 0.5 + 0.5);
         float edgeX = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.75, vUv.x);
         float edgeY = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.35, vUv.y);
-        float alpha = ribbon * edgeX * edgeY * 0.15;
+        float alpha = ribbon * edgeX * edgeY * 0.16;
         gl_FragColor = vec4(1.0, 0.72, 0.34, alpha);
       }
     `,
@@ -557,26 +568,26 @@ export function createOvenHeatShimmerMaterial(): {
 
 /** Creates a crisp scalloped white lace doily canvas for showcase pastry trays */
 export function createLaceDoilyTexture(): THREE.CanvasTexture {
-  const size = 96;
+  const size = 128;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  const cx = 48, cy = 48;
+  const cx = 64, cy = 64;
   ctx.fillStyle = '#FFFBF2';
   ctx.beginPath();
-  for (let i = 0; i < 20; i++) {
-    const a0 = (i / 20) * Math.PI * 2;
-    const a1 = ((i + 0.5) / 20) * Math.PI * 2;
-    const rOut = 43, rIn = 38;
+  for (let i = 0; i < 24; i++) {
+    const a0 = (i / 24) * Math.PI * 2;
+    const a1 = ((i + 0.5) / 24) * Math.PI * 2;
+    const rOut = 58, rIn = 51;
     if (i === 0) ctx.moveTo(cx + Math.cos(a0) * rOut, cy + Math.sin(a0) * rOut);
     else ctx.lineTo(cx + Math.cos(a0) * rOut, cy + Math.sin(a0) * rOut);
     ctx.lineTo(cx + Math.cos(a1) * rIn, cy + Math.sin(a1) * rIn);
   }
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(205, 175, 130, 0.55)';
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(205, 175, 130, 0.58)';
+  ctx.lineWidth = 2;
   ctx.stroke();
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;

@@ -1321,7 +1321,7 @@ export class GameController {
 
   public completeOnboarding(): void {
     this.save.onboardingDone = true;
-    this.save.onboardingVersion = 2;
+    this.save.onboardingVersion = 3;
     this.requestSave(true);
     this.cb.onStateChanged();
   }

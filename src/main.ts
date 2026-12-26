@@ -167,8 +167,8 @@ async function bootstrap(): Promise<void> {
     void adMobService.showSafeBanner();
   }
 
-  // 3. Show crystal-clear 6-Step Interactive Spotlight Onboarding on first launch (or v2 tour upgrade!), or Offline Earnings!
-  if (!game.save.onboardingDone || (game.save.onboardingVersion || 0) < 2) {
+  // 3. Show crystal-clear 6-Step Interactive Spotlight Onboarding on first launch (or v3 tour upgrade!), or Offline Earnings!
+  if (!game.save.onboardingDone || (game.save.onboardingVersion || 0) < 3) {
     hud.showOnboardingIfNeeded();
   } else if (pendingOfflineReport) {
     hud.showOfflineModal(pendingOfflineReport);

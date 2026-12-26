@@ -1665,63 +1665,63 @@ html[data-theme='dark'] .counter-action-strip {
   100% { transform: translate(42px, -26px) scale(0.75); opacity: 0; }
 }
 
-/* Floating Parchment Guide Card positioned cleanly opposite the Spotlight Cutout */
+/* Floating Parchment Guide Card positioned cleanly opposite the Spotlight Cutout (Zero Overlap!) */
 .onb-guide-card {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  width: min(376px, calc(100vw - 20px));
-  padding: 13px 14px 12px;
-  border-radius: 20px;
+  width: min(368px, calc(100vw - 18px));
+  padding: 11px 13px 10px;
+  border-radius: 18px;
   background: var(--parchment-bg);
-  border: 3px solid #E2AD42;
-  box-shadow: 0 10px 28px rgba(14, 7, 3, 0.65);
+  border: 2.5px solid #E2AD42;
+  box-shadow: 0 10px 26px rgba(14, 7, 3, 0.65);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   z-index: 630;
 }
 
 .onb-guide-card.dock-top {
-  top: calc(14px + var(--safe-top));
+  top: calc(8px + var(--safe-top));
 }
 
 .onb-guide-card.dock-bottom {
-  bottom: calc(var(--banner-height) + var(--safe-bottom) + 12px);
+  bottom: calc(var(--banner-height) + var(--safe-bottom) + 8px);
 }
 
 .onb-card-pointer {
   position: absolute;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   background: var(--parchment-bg);
-  border-left: 3px solid #E2AD42;
-  border-top: 3px solid #E2AD42;
+  border-left: 2.5px solid #E2AD42;
+  border-top: 2.5px solid #E2AD42;
 }
 
 .onb-card-pointer.point-up {
-  top: -10px;
+  top: -8.5px;
   transform: rotate(45deg);
 }
 
 .onb-card-pointer.point-down {
-  bottom: -10px;
+  bottom: -8.5px;
   transform: rotate(225deg);
 }
 
 .onb-card-top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
 }
 
 .onb-step-icon {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   object-fit: contain;
   flex-shrink: 0;
-  border-radius: 12px;
-  padding: 4px;
+  border-radius: 11px;
+  padding: 3px;
   background: var(--parchment-alt);
   border: 1.5px solid var(--parchment-border);
 }
@@ -1731,31 +1731,53 @@ html[data-theme='dark'] .counter-action-strip {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  flex: 1 1 auto;
+}
+
+.onb-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
 }
 
 .onb-step-pill {
-  align-self: flex-start;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: #6D3F1E;
   color: #FFE49E;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.onb-target-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #E89E28, #B56214);
+  color: #FFFDF6;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .onb-step-title {
   font-family: Georgia, serif;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 800;
   color: var(--ink-primary);
-  line-height: 1.22;
+  line-height: 1.2;
 }
 
 .onb-step-body {
   margin: 0;
-  font-size: 12.2px;
-  line-height: 1.46;
+  font-size: 11.8px;
+  line-height: 1.42;
 }
 
 .onb-card-actions {
@@ -1763,11 +1785,11 @@ html[data-theme='dark'] .counter-action-strip {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-top: 2px;
+  margin-top: 1px;
 }
 
 .onb-btn-sm {
-  min-height: 36px;
-  padding: 4px 12px;
-  font-size: 11.5px;
+  min-height: 34px;
+  padding: 4px 11px;
+  font-size: 11px;
 }

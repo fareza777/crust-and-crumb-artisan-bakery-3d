@@ -106,7 +106,7 @@ export class HudController {
   }
 
   public showOnboardingIfNeeded(): void {
-    if ((!this.game.save.onboardingDone || (this.game.save.onboardingVersion || 0) < 2) && !this.activeModal) {
+    if ((!this.game.save.onboardingDone || (this.game.save.onboardingVersion || 0) < 3) && !this.activeModal) {
       this.onboardingStep = 0;
       this.openModal('onboarding');
     }
@@ -127,6 +127,8 @@ export class HudController {
     // Pause background 3D WebGL scene when opaque full-screen modals (or 3D Turntable) are open for silky 60 FPS on mobile!
     // Keep 3D bakery LIVE during interactive spotlight onboarding so player sees the glowing hearth & dough!
     this.onPauseScene?.(Boolean(kind && kind !== 'onboarding'));
+    // Re-render HUD immediately so gameplay overlays like .gesture-coach hide cleanly behind onboarding/modals!
+    this.renderHud();
     this.renderModal();
   }
 
@@ -138,6 +140,7 @@ export class HudController {
     }
     this.activeModal = null;
     this.onPauseScene?.(false);
+    this.renderHud();
     this.renderModal();
   }
 
@@ -1227,7 +1230,7 @@ export class HudController {
         <img src="./assets/brand/app_icon_master.png" alt="Crust & Crumb" style="width:66px;height:66px;border-radius:16px;border:2px solid #D9A441" />
         <div>
           <div class="craft-card-title" style="font-size:16px">Crust &amp; Crumb: Artisan Bakery 3D</div>
-          <div class="craft-card-sub">Version 2.1.0 · Crafted by F7 Developer</div>
+          <div class="craft-card-sub">Version 2.2.0 · Crafted by F7 Developer</div>
         </div>
       </div>
       <p class="justified-copy" style="margin:0">
@@ -1357,7 +1360,7 @@ export class HudController {
           },
           {
             icon: './assets/icons/drinks/arabic_qahwa.png',
-            badge: 'PROOFER (+30%) & HALAL CAFÉ (+50%)',
+            badge: 'PROOFER & HALAL CAFÉ',
             title: '5. Pro Baker Boosts: Proofing & Craft Drinks',
             body: 'Tap the left station pills to rest dough inside the Warm Proofing Cabinet (+30% loaf value & taller rise) and brew 12 Halal Craft Drinks (Cardamom Arabic Qahwa, Karak Chai, Matcha) for a +50% order pairing bonus!',
             target: 'boosts',
@@ -1390,8 +1393,6 @@ export class HudController {
     const ry = Math.round(rect.top);
     const rw = Math.round(rect.width);
     const rh = Math.round(rect.height);
-    const tagAlign =
-      rx < 44 ? 'align-left' : rx + rw > window.innerWidth - 44 ? 'align-right' : 'align-center';
 
     return `
       <div class="onb-spotlight-root" id="onb-spotlight-root">
@@ -1405,7 +1406,6 @@ export class HudController {
           id="onb-spotlight-cutout"
           style="left:${rx}px;top:${ry}px;width:${rw}px;height:${rh}px"
         >
-          <div class="onb-spotlight-tag ${cur.dockCard === 'top' ? 'tag-bottom' : 'tag-top'} ${tagAlign}">${cur.badge}</div>
           ${
             cur.swipeHint
               ? `<div class="onb-swipe-demo" aria-hidden="true"><span class="onb-swipe-trail"></span><span class="onb-swipe-dot"></span></div>`
@@ -1418,7 +1418,10 @@ export class HudController {
           <div class="onb-card-top">
             <img class="onb-step-icon" src="${cur.icon}" alt="${cur.title}" />
             <div class="onb-card-head">
-              <div class="onb-step-pill">${isId ? `LANGKAH ${idx + 1} DARI ${steps.length}` : `STEP ${idx + 1} OF ${steps.length}`}</div>
+              <div class="onb-pill-row">
+                <span class="onb-step-pill">${isId ? `LANGKAH ${idx + 1}/${steps.length}` : `STEP ${idx + 1}/${steps.length}`}</span>
+                <span class="onb-target-pill">${cur.badge}</span>
+              </div>
               <div class="onb-step-title">${cur.title}</div>
             </div>
           </div>
@@ -1438,15 +1441,15 @@ export class HudController {
     `;
   }
 
-  /** Computes exact live viewport highlight rectangle for every interactive Spotlight Onboarding step */
+  /** Computes exact zero-overlap viewport highlight rectangle for every interactive Spotlight Onboarding step */
   private computeOnboardingHighlightRect(
     target: 'dough' | 'oven' | 'dial' | 'orders' | 'boosts' | 'dock'
   ): { left: number; top: number; width: number; height: number } {
     const W = window.innerWidth;
     const H = window.innerHeight;
-    const pad = 8;
+    const pad = 6;
 
-    const fromSelector = (sel: string) => {
+    const fromSelector = (sel: string, extraBottom = 0) => {
       const el = this.hudRoot.querySelector(sel) as HTMLElement | null;
       if (!el) return null;
       const r = el.getBoundingClientRect();
@@ -1455,45 +1458,47 @@ export class HudController {
         left: Math.max(4, r.left - pad),
         top: Math.max(4, r.top - pad),
         width: Math.min(W - 8, r.width + pad * 2),
-        height: Math.min(H - 8, r.height + pad * 2),
+        height: Math.min(H - 8, r.height + pad * 2 + extraBottom),
       };
     };
 
     if (target === 'dial') {
-      return fromSelector('#hud-oven-dial') || { left: W - 102, top: H * 0.24, width: 92, height: 92 };
+      // Include the "OVEN READY" badge cleanly inside the golden highlight box!
+      return fromSelector('#hud-oven-dial', 20) || { left: W - 96, top: H * 0.22, width: 90, height: 108 };
     }
     if (target === 'orders') {
-      return fromSelector('.orders-top-rail') || { left: 8, top: 68, width: 158, height: 88 };
+      return fromSelector('.orders-top-rail') || { left: 8, top: 64, width: 152, height: 84 };
     }
     if (target === 'boosts') {
-      return fromSelector('.left-station-rail') || { left: 8, top: 170, width: 132, height: 112 };
+      return fromSelector('.left-station-rail') || { left: 8, top: 156, width: 126, height: 104 };
     }
     if (target === 'dock') {
-      return fromSelector('.bottom-dock') || { left: 8, top: H - 122, width: W - 16, height: 64 };
+      return fromSelector('.bottom-dock') || { left: 8, top: H - 120, width: W - 16, height: 62 };
     }
 
     const anchors = this.getWorldAnchors?.();
     if (target === 'dough') {
       const cx = anchors ? anchors.dough.x : W * 0.42;
-      const cy = anchors ? anchors.dough.y : H * 0.62;
-      const boxW = Math.min(196, W * 0.54);
-      const boxH = 128;
+      const cy = anchors ? anchors.dough.y + 18 : H * 0.64;
+      const boxW = Math.min(168, W * 0.48);
+      const boxH = 104;
+      // Centered cleanly on the sculpted 3D dough boule, well below top Guide Card (~211px)!
       return {
-        left: Math.max(8, Math.min(W - boxW - 8, cx - boxW / 2)),
-        top: Math.max(80, Math.min(H - boxH - 140, cy - boxH / 2)),
+        left: Math.max(10, Math.min(W - boxW - 10, cx - boxW / 2)),
+        top: Math.max(225, Math.min(H - boxH - 145, cy - boxH / 2)),
         width: boxW,
         height: boxH,
       };
     }
 
-    // Brick Stone Oven + Heat mouth highlight
-    const ox = anchors ? anchors.oven.x : W * 0.34;
-    const oy = anchors ? anchors.oven.y : H * 0.41;
-    const ow = Math.min(188, W * 0.52);
-    const oh = 152;
+    // Brick Stone Oven mouth highlight — framed cleanly below the left station pills & above bottom Guide Card!
+    const ox = anchors ? anchors.oven.x + 8 : W * 0.36;
+    const oy = anchors ? anchors.oven.y + 26 : H * 0.43;
+    const ow = Math.min(156, W * 0.44);
+    const oh = 114;
     return {
-      left: Math.max(8, Math.min(W - ow - 8, ox - ow / 2)),
-      top: Math.max(80, Math.min(H - oh - 220, oy - oh / 2)),
+      left: Math.max(10, Math.min(W - ow - 10, ox - ow / 2)),
+      top: Math.max(216, Math.min(H - oh - 255, oy - oh / 2)),
       width: ow,
       height: oh,
     };
