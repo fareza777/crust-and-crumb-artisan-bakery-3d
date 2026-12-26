@@ -208,6 +208,7 @@ export interface SaveStateV1 {
   dailyRewardDay: number; // 0..6 next index
   lastDailyClaimDate: string; // YYYY-MM-DD
   onboardingDone: boolean;
+  onboardingVersion?: number;
   removeAdsPurchased: boolean;
   rushBoostTokens: number;
   settings: GameSettings;

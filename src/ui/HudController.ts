@@ -51,6 +51,12 @@ export class HudController {
   private deckRingsLayer: HTMLElement;
   private game: GameController;
   private getPastryTemplateFn: (recipeId: string) => THREE.Object3D | null;
+  private onPauseScene?: (paused: boolean) => void;
+  private getWorldAnchors?: () => {
+    dough: { x: number; y: number };
+    oven: { x: number; y: number };
+    showcase: { x: number; y: number };
+  };
 
   private activeModal: ModalKind = null;
   private recipeTierTab: RecipeTier = 1;
@@ -75,12 +81,20 @@ export class HudController {
     hudRoot: HTMLElement,
     modalRoot: HTMLElement,
     game: GameController,
-    getPastryTemplateFn: (recipeId: string) => THREE.Object3D | null
+    getPastryTemplateFn: (recipeId: string) => THREE.Object3D | null,
+    onPauseScene?: (paused: boolean) => void,
+    getWorldAnchors?: () => {
+      dough: { x: number; y: number };
+      oven: { x: number; y: number };
+      showcase: { x: number; y: number };
+    }
   ) {
     this.hudRoot = hudRoot;
     this.modalRoot = modalRoot;
     this.game = game;
     this.getPastryTemplateFn = getPastryTemplateFn;
+    this.onPauseScene = onPauseScene;
+    this.getWorldAnchors = getWorldAnchors;
 
     this.calloutLayer = document.createElement('div');
     this.calloutLayer.className = 'callout-layer';
@@ -92,7 +106,7 @@ export class HudController {
   }
 
   public showOnboardingIfNeeded(): void {
-    if (!this.game.save.onboardingDone && !this.activeModal) {
+    if ((!this.game.save.onboardingDone || (this.game.save.onboardingVersion || 0) < 2) && !this.activeModal) {
       this.onboardingStep = 0;
       this.openModal('onboarding');
     }
@@ -110,6 +124,9 @@ export class HudController {
 
   public openModal(kind: ModalKind): void {
     this.activeModal = kind;
+    // Pause background 3D WebGL scene when opaque full-screen modals (or 3D Turntable) are open for silky 60 FPS on mobile!
+    // Keep 3D bakery LIVE during interactive spotlight onboarding so player sees the glowing hearth & dough!
+    this.onPauseScene?.(Boolean(kind && kind !== 'onboarding'));
     this.renderModal();
   }
 
@@ -120,6 +137,7 @@ export class HudController {
       this.activeTurntable = null;
     }
     this.activeModal = null;
+    this.onPauseScene?.(false);
     this.renderModal();
   }
 
@@ -1209,7 +1227,7 @@ export class HudController {
         <img src="./assets/brand/app_icon_master.png" alt="Crust & Crumb" style="width:66px;height:66px;border-radius:16px;border:2px solid #D9A441" />
         <div>
           <div class="craft-card-title" style="font-size:16px">Crust &amp; Crumb: Artisan Bakery 3D</div>
-          <div class="craft-card-sub">Version 2.0.0 · Crafted by F7 Developer</div>
+          <div class="craft-card-sub">Version 2.1.0 · Crafted by F7 Developer</div>
         </div>
       </div>
       <p class="justified-copy" style="margin:0">
@@ -1242,39 +1260,243 @@ export class HudController {
   }
 
   private buildOnboardingModal(): string {
-    const steps = [
-      {
-        icon: './assets/icons/pastries/country_sourdough.png',
-        title: '1. Drag 1 Finger to Shape & Score',
-        body: 'Welcome to your sunlit morning patisserie! Drag a single finger across the pale raw dough resting on the flour-dusted Carrara marble slab to knead and score crisp diagonal baker slashes with soft flour puffs.',
-      },
-      {
-        icon: './assets/ui/oven_timer_dial.png',
-        title: '2. Pull at the Golden-Crust Sweet Spot',
-        body: 'Slide your scored dough onto the wooden peel and watch it visibly rise and brown inside the glowing brick stone oven. Tap the embossed brass oven-timer dial the moment the needle reaches the glowing golden zone for a Perfect crust!',
-      },
-      {
-        icon: './assets/icons/ui/daily_gift.png',
-        title: '3. Showcase, Ribbon-Wrap & Expand',
-        body: 'Freshly pulled pastries pop into your gleaming glass showcase. Tap arriving scalloped parchment order tickets and Express Delivery Vans to ribbon-wrap boxes, unlock 60 halal recipes, and grow across 5 sunlit bakery branches!',
-      },
-    ];
-    const cur = steps[this.onboardingStep] || steps[0];
-    const isLast = this.onboardingStep >= steps.length - 1;
+    const isId = (this.game.save?.settings.language || 'en') === 'id';
+    const steps: {
+      icon: string;
+      badge: string;
+      title: string;
+      body: string;
+      target: 'dough' | 'oven' | 'dial' | 'orders' | 'boosts' | 'dock';
+      swipeHint?: boolean;
+      dockCard: 'top' | 'bottom';
+    }[] = isId
+      ? [
+          {
+            icon: './assets/icons/pastries/country_sourdough.png',
+            badge: 'ADONAN DI MEJA MARMER',
+            title: '1. Geser 1 Jari untuk Bentuk & Gores Adonan',
+            body: 'Selamat datang di bakeri artisan Anda! Geser 1 jari di atas adonan pada meja marmer ini (atau ketuk tombol Score Dough di bawah) hingga bilah emas terisi 100% dengan kepulan tepung halus.',
+            target: 'dough',
+            swipeHint: true,
+            dockCard: 'top',
+          },
+          {
+            icon: './assets/icons/ui/oven.png',
+            badge: 'OVEN BATA KAYU BAKAR',
+            title: '2. Masukkan Oven & Cocokkan Suhu (+20%)',
+            body: 'Geser ke atas atau ketuk Slide In Oven untuk memasukkan adonan ke oven bata menyala. Cocokkan tombol suhu di kanan (240°C Crisp untuk roti renyah atau 180°C Gentle untuk kue lembut) demi bonus nilai +20%!',
+            target: 'oven',
+            dockCard: 'bottom',
+          },
+          {
+            icon: './assets/ui/oven_timer_dial.png',
+            badge: 'ZONA EMAS GOLDEN-CRUST',
+            title: '3. Tarik Tepat di Zona Emas!',
+            body: 'Perhatikan jarum kuningan di dial oven ini. Saat jarum menyentuh zona emas berkilau (PULL GOLDEN!), segera ketuk oven atau dial untuk hasil sempurna—jangan tunggu sampai gosong!',
+            target: 'dial',
+            dockCard: 'bottom',
+          },
+          {
+            icon: './assets/icons/ui/daily_gift.png',
+            badge: 'TIKET PESANAN & VAN',
+            title: '4. Bungkus Pesanan & Kumpulkan Koin',
+            body: 'Roti matang otomatis terpajang di etalase kaca. Ketuk tiket pesanan kertas perkamen yang memantul di atas ini untuk membungkus kotak pita emas dan meraih Koin Artisan serta Bintang!',
+            target: 'orders',
+            dockCard: 'bottom',
+          },
+          {
+            icon: './assets/icons/drinks/arabic_qahwa.png',
+            badge: 'PROOFING +30% & KAFE HALAL +50%',
+            title: '5. Rahasia Chef: Proofing & Minuman Halal',
+            body: 'Gunakan tombol di sisi kiri ini untuk mengistirahatkan adonan di Proofing Cabinet (+30% harga jual & roti lebih mengembang) serta menyeduh 12 Minuman Kafe Halal seperti Arabic Qahwa untuk bonus +50%!',
+            target: 'boosts',
+            dockCard: 'bottom',
+          },
+          {
+            icon: './assets/icons/ui/branches.png',
+            badge: '80 RESEP, 3D VIEWER & 5 CABANG',
+            title: '6. Kembangkan Kerajaan Bakeri Anda!',
+            body: 'Buka 80 resep pastry halal (putar setiap kue dalam 360° 3D Studio Viewer!), tingkatkan mesin bakeri, hias interior 3D dengan Bintang, dan buka 5 cabang bakeri dari desa hingga Grand Conservatory!',
+            target: 'dock',
+            dockCard: 'top',
+          },
+        ]
+      : [
+          {
+            icon: './assets/icons/pastries/country_sourdough.png',
+            badge: 'MARBLE SLAB DOUGH',
+            title: '1. Drag 1 Finger to Shape & Score Dough',
+            body: 'Welcome to your sunlit artisan patisserie! Drag one finger across the raw dough highlighted on the Carrara marble slab (or tap Score Dough below) until the golden progress bar fills to 100%.',
+            target: 'dough',
+            swipeHint: true,
+            dockCard: 'top',
+          },
+          {
+            icon: './assets/icons/ui/oven.png',
+            badge: 'WOOD-FIRED BRICK OVEN',
+            title: '2. Slide into Brick Oven & Match Heat (+20%)',
+            body: 'Flick upward or tap Slide In Oven to load your dough onto the glowing hearth stones. Match the oven temperature toggle on the right (240°C Crisp vs 180°C Gentle) for an extra +20% Ideal Heat bonus!',
+            target: 'oven',
+            dockCard: 'bottom',
+          },
+          {
+            icon: './assets/ui/oven_timer_dial.png',
+            badge: 'GOLDEN-CRUST SWEET SPOT',
+            title: '3. Pull Right in the Golden Zone!',
+            body: 'Watch the embossed brass timer needle sweep clockwise. The moment it enters the glowing gold wedge (PULL GOLDEN!), tap the oven or dial to pull a blistered Perfect Golden Crust before it chars!',
+            target: 'dial',
+            dockCard: 'bottom',
+          },
+          {
+            icon: './assets/icons/ui/daily_gift.png',
+            badge: 'ORDER TRAYS & DELIVERY VAN',
+            title: '4. Tap Order Trays to Wrap & Earn Coins',
+            body: 'Freshly pulled pastries pop onto your crystal glass showcase. Tap pulsing scalloped parchment Order Tickets (and Express Delivery Vans) right here to ribbon-wrap boxes and earn Artisan Coins & Mastery Stars!',
+            target: 'orders',
+            dockCard: 'bottom',
+          },
+          {
+            icon: './assets/icons/drinks/arabic_qahwa.png',
+            badge: 'PROOFER (+30%) & HALAL CAFÉ (+50%)',
+            title: '5. Pro Baker Boosts: Proofing & Craft Drinks',
+            body: 'Tap the left station pills to rest dough inside the Warm Proofing Cabinet (+30% loaf value & taller rise) and brew 12 Halal Craft Drinks (Cardamom Arabic Qahwa, Karak Chai, Matcha) for a +50% order pairing bonus!',
+            target: 'boosts',
+            dockCard: 'bottom',
+          },
+          {
+            icon: './assets/icons/ui/branches.png',
+            badge: '80 RECIPES, 3D STUDIO & 5 BRANCHES',
+            title: '6. Expand Your Artisan Bakery Empire!',
+            body: 'Use the walnut dock below to unlock 80 halal recipes (inspect every pastry in 360° 3D!), upgrade ovens & mechanical helpers, customize 3D Workshop Decor with Stars, and expand across 5 scenic bakery branches!',
+            target: 'dock',
+            dockCard: 'top',
+          },
+        ];
 
-    const body = `
-      <img class="onboarding-hero-img" src="${cur.icon}" alt="${cur.title}" />
-      <div class="craft-card-title" style="text-align:center;font-size:16px">${cur.title}</div>
-      <p class="justified-copy" style="margin:0">${cur.body}</p>
-      <div class="onboarding-dots">
-        ${steps.map((_, i) => `<span class="onboarding-dot ${i === this.onboardingStep ? 'active' : ''}"></span>`).join('')}
-      </div>
-      <div class="craft-card-actions" style="justify-content:space-between;margin-top:4px">
-        <button class="craft-btn-sec" data-onb-skip="1">Skip</button>
-        <button class="craft-btn-pri" data-onb-next="1">${isLast ? 'Start Baking!' : 'Next Step'}</button>
+    const idx = Math.max(0, Math.min(steps.length - 1, this.onboardingStep));
+    const cur = steps[idx];
+    const isLast = idx >= steps.length - 1;
+    const rect = this.computeOnboardingHighlightRect(cur.target);
+
+    const cardW = Math.min(376, window.innerWidth - 20);
+    const cardLeft = (window.innerWidth - cardW) / 2;
+    const arrowLeft = Math.round(Math.max(22, Math.min(cardW - 38, rect.left + rect.width / 2 - cardLeft - 8)));
+    const pointerHtml =
+      cur.dockCard === 'bottom'
+        ? `<div class="onb-card-pointer point-up" style="left:${arrowLeft}px"></div>`
+        : `<div class="onb-card-pointer point-down" style="left:${arrowLeft}px"></div>`;
+
+    const rx = Math.round(rect.left);
+    const ry = Math.round(rect.top);
+    const rw = Math.round(rect.width);
+    const rh = Math.round(rect.height);
+    const tagAlign =
+      rx < 44 ? 'align-left' : rx + rw > window.innerWidth - 44 ? 'align-right' : 'align-center';
+
+    return `
+      <div class="onb-spotlight-root" id="onb-spotlight-root">
+        <div class="onb-dim-strip" style="left:0;top:0;right:0;height:${Math.max(0, ry)}px"></div>
+        <div class="onb-dim-strip" style="left:0;top:${ry + rh}px;right:0;bottom:0"></div>
+        <div class="onb-dim-strip" style="left:0;top:${ry}px;width:${Math.max(0, rx)}px;height:${rh}px"></div>
+        <div class="onb-dim-strip" style="left:${rx + rw}px;top:${ry}px;right:0;height:${rh}px"></div>
+
+        <div
+          class="onb-spotlight-cutout"
+          id="onb-spotlight-cutout"
+          style="left:${rx}px;top:${ry}px;width:${rw}px;height:${rh}px"
+        >
+          <div class="onb-spotlight-tag ${cur.dockCard === 'top' ? 'tag-bottom' : 'tag-top'} ${tagAlign}">${cur.badge}</div>
+          ${
+            cur.swipeHint
+              ? `<div class="onb-swipe-demo" aria-hidden="true"><span class="onb-swipe-trail"></span><span class="onb-swipe-dot"></span></div>`
+              : ''
+          }
+        </div>
+
+        <div class="onb-guide-card dock-${cur.dockCard}">
+          ${pointerHtml}
+          <div class="onb-card-top">
+            <img class="onb-step-icon" src="${cur.icon}" alt="${cur.title}" />
+            <div class="onb-card-head">
+              <div class="onb-step-pill">${isId ? `LANGKAH ${idx + 1} DARI ${steps.length}` : `STEP ${idx + 1} OF ${steps.length}`}</div>
+              <div class="onb-step-title">${cur.title}</div>
+            </div>
+          </div>
+          <p class="justified-copy onb-step-body">${cur.body}</p>
+          <div class="onboarding-dots">
+            ${steps.map((_, i) => `<span class="onboarding-dot ${i === idx ? 'active' : ''}"></span>`).join('')}
+          </div>
+          <div class="onb-card-actions">
+            <button class="craft-btn-sec onb-btn-sm" data-onb-skip="1">${isId ? 'Lewati' : 'Skip'}</button>
+            <div style="display:flex;gap:6px">
+              ${idx > 0 ? `<button class="craft-btn-sec onb-btn-sm" data-onb-prev="1">${isId ? 'Kembali' : 'Back'}</button>` : ''}
+              <button class="craft-btn-pri onb-btn-sm" data-onb-next="1">${isLast ? (isId ? 'Mulai Memanggang!' : 'Start Baking!') : isId ? 'Lanjut →' : 'Next →'}</button>
+            </div>
+          </div>
+        </div>
       </div>
     `;
-    return this.wrapModal('Artisan Baker Guide', 'recipes', body, '', false);
+  }
+
+  /** Computes exact live viewport highlight rectangle for every interactive Spotlight Onboarding step */
+  private computeOnboardingHighlightRect(
+    target: 'dough' | 'oven' | 'dial' | 'orders' | 'boosts' | 'dock'
+  ): { left: number; top: number; width: number; height: number } {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const pad = 8;
+
+    const fromSelector = (sel: string) => {
+      const el = this.hudRoot.querySelector(sel) as HTMLElement | null;
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10) return null;
+      return {
+        left: Math.max(4, r.left - pad),
+        top: Math.max(4, r.top - pad),
+        width: Math.min(W - 8, r.width + pad * 2),
+        height: Math.min(H - 8, r.height + pad * 2),
+      };
+    };
+
+    if (target === 'dial') {
+      return fromSelector('#hud-oven-dial') || { left: W - 102, top: H * 0.24, width: 92, height: 92 };
+    }
+    if (target === 'orders') {
+      return fromSelector('.orders-top-rail') || { left: 8, top: 68, width: 158, height: 88 };
+    }
+    if (target === 'boosts') {
+      return fromSelector('.left-station-rail') || { left: 8, top: 170, width: 132, height: 112 };
+    }
+    if (target === 'dock') {
+      return fromSelector('.bottom-dock') || { left: 8, top: H - 122, width: W - 16, height: 64 };
+    }
+
+    const anchors = this.getWorldAnchors?.();
+    if (target === 'dough') {
+      const cx = anchors ? anchors.dough.x : W * 0.42;
+      const cy = anchors ? anchors.dough.y : H * 0.62;
+      const boxW = Math.min(196, W * 0.54);
+      const boxH = 128;
+      return {
+        left: Math.max(8, Math.min(W - boxW - 8, cx - boxW / 2)),
+        top: Math.max(80, Math.min(H - boxH - 140, cy - boxH / 2)),
+        width: boxW,
+        height: boxH,
+      };
+    }
+
+    // Brick Stone Oven + Heat mouth highlight
+    const ox = anchors ? anchors.oven.x : W * 0.34;
+    const oy = anchors ? anchors.oven.y : H * 0.41;
+    const ow = Math.min(188, W * 0.52);
+    const oh = 152;
+    return {
+      left: Math.max(8, Math.min(W - ow - 8, ox - ow / 2)),
+      top: Math.max(80, Math.min(H - oh - 220, oy - oh / 2)),
+      width: ow,
+      height: oh,
+    };
   }
 
   private buildOfflineModal(): string {
@@ -1481,14 +1703,21 @@ export class HudController {
       this.openModal('onboarding');
     });
 
-    // Onboarding
+    // Interactive 6-Step Spotlight Onboarding
     root.querySelector('[data-onb-skip]')?.addEventListener('click', () => {
       this.game.completeOnboarding();
       this.closeModal();
     });
+    root.querySelector('[data-onb-prev]')?.addEventListener('click', () => {
+      asmrAudio.playUiWoodTap();
+      if (this.onboardingStep > 0) {
+        this.onboardingStep -= 1;
+        this.renderModal();
+      }
+    });
     root.querySelector('[data-onb-next]')?.addEventListener('click', () => {
       asmrAudio.playUiWoodTap();
-      if (this.onboardingStep < 2) {
+      if (this.onboardingStep < 5) {
         this.onboardingStep += 1;
         this.renderModal();
       } else {

@@ -93,38 +93,52 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  transition: opacity 0.48s ease;
+  transition: opacity 0.36s ease;
 }
 
 .splash-layer.game-splash {
-  background: #FBF3E4;
+  background: linear-gradient(180deg, #F1E7D5 0%, #E9DEC9 52%, #E1D4BC 100%);
+  padding: calc(16px + var(--safe-top)) 0 calc(24px + var(--safe-bottom));
 }
 
-.splash-layer.game-splash img {
+.splash-emblem-frame {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.splash-emblem-frame img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  max-width: 560px;
+  max-width: 520px;
+  max-height: 78vh;
+  object-fit: contain;
+  display: block;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 8%, #000 92%, transparent 100%);
 }
 
 .splash-game-footer {
   position: absolute;
-  bottom: calc(64px + var(--safe-bottom));
+  bottom: calc(58px + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: min(270px, 74vw);
+  width: min(260px, 76vw);
 }
 
 .splash-bar-track {
   width: 100%;
-  height: 10px;
+  height: 9px;
   border-radius: 999px;
   background: rgba(74, 43, 22, 0.16);
-  border: 1.5px solid rgba(154, 102, 42, 0.5);
+  border: 1.5px solid rgba(154, 102, 42, 0.55);
   overflow: hidden;
 }
 
@@ -133,24 +147,28 @@ body,
   width: 0%;
   background: linear-gradient(90deg, #C87B28, #F4C452);
   border-radius: 999px;
-  transition: width 0.25s ease;
+  transition: width 0.2s ease;
 }
 
 .splash-caption {
   font-family: Georgia, 'Palatino Linotype', serif;
-  font-size: 13px;
+  font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   color: #6B4121;
   text-transform: uppercase;
+  text-align: center;
+  white-space: nowrap;
 }
 
 .splash-layer.f7-splash {
   background: #07060C;
 }
 
-.splash-layer.f7-splash video,
-.splash-layer.f7-splash img {
+.splash-layer.f7-splash .f7-poster-bg,
+.splash-layer.f7-splash video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -159,15 +177,20 @@ body,
 
 .splash-skip-hint {
   position: absolute;
-  bottom: calc(18px + var(--safe-bottom));
-  right: 18px;
-  font-size: 11px;
+  bottom: calc(16px + var(--safe-bottom));
+  right: 16px;
+  font-size: 10.5px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(255, 240, 200, 0.65);
-  background: rgba(0, 0, 0, 0.32);
-  padding: 5px 11px;
+  color: rgba(255, 244, 214, 0.85);
+  background: rgba(42, 24, 12, 0.58);
+  padding: 5px 12px;
   border-radius: 999px;
+  z-index: 4;
+}
+
+.splash-skip-hint.hidden {
+  display: none;
 }
 
 /* ==================== CUSTOM ARTISAN DISPLAY LETTERING ==================== */
@@ -227,18 +250,18 @@ body,
   gap: 6px;
 }
 
-/* Nano Banana Honey-Walnut Wood Header Plaque */
+/* Nano Banana Honey-Walnut Wood Header Plaque (crisp at 360px & 412px!) */
 .branch-plaque {
   pointer-events: auto;
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   flex: 1 1 auto;
-  max-width: 240px;
-  height: 50px;
-  padding: 4px 16px 6px 14px;
+  max-width: 230px;
+  height: 44px;
+  padding: 3px 11px 4px 10px;
   background-image: url('/assets/ui/hud_wood_plaque.png');
   background-size: 100% 100%;
   background-repeat: no-repeat;
@@ -249,50 +272,53 @@ body,
 }
 
 .branch-plaque img.plaque-icon {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   object-fit: contain;
   flex-shrink: 0;
-  filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.4));
 }
 
 .branch-plaque-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  line-height: 1.1;
+  line-height: 1.12;
 }
 
 .branch-plaque-name {
-  font-size: 12.5px;
+  font-size: 11.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .branch-plaque-meta {
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 700;
   color: #FAD98B;
   text-shadow: 0 1px 2px rgba(32, 16, 6, 0.75);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Nano Banana Embossed Brass Coin & Star Pills */
 .currency-stack {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   pointer-events: auto;
+  flex-shrink: 0;
 }
 
 .brass-pill {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 40px;
-  min-width: 96px;
-  padding: 0 14px;
+  gap: 4px;
+  height: 36px;
+  min-width: 76px;
+  padding: 0 10px;
   background-image: url('/assets/ui/hud_coin_pill.png');
   background-size: 100% 100%;
   background-repeat: no-repeat;
@@ -302,45 +328,44 @@ body,
 }
 
 .brass-pill.compact {
-  min-width: 68px;
-  padding: 0 11px;
+  min-width: 56px;
+  padding: 0 8px;
 }
 
 .brass-pill img {
-  width: 22px;
-  height: 22px;
+  width: 19px;
+  height: 19px;
   object-fit: contain;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
 }
 
 .brass-pill span {
-  font-size: 13.5px;
+  font-size: 12.5px;
 }
 
-/* Top-Right Bespoke Artisan Stamp Buttons */
+/* Top-Right Bespoke Artisan Stamp Buttons (fits all 5 stamps cleanly even on 360px Redmi 17!) */
 .hud-quick-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
 }
 
 .quick-stamps {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   pointer-events: auto;
   flex-shrink: 0;
 }
 
 .stamp-btn {
   position: relative;
-  width: 37px;
-  height: 37px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
   border: 2px solid #D9A441;
   background: radial-gradient(circle at 32% 28%, #8F562C, #4C2A14);
-  box-shadow: 0 3px 8px rgba(36, 18, 8, 0.42), inset 0 1px 2px rgba(255, 224, 160, 0.45);
+  box-shadow: 0 2px 6px rgba(36, 18, 8, 0.4);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -354,8 +379,8 @@ body,
 }
 
 .stamp-btn img {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   object-fit: contain;
 }
 
@@ -403,15 +428,15 @@ body,
 }
 
 @keyframes rushPulse {
-  from { transform: scale(0.98); filter: drop-shadow(0 0 8px rgba(255, 198, 70, 0.4)); }
-  to   { transform: scale(1.03); filter: drop-shadow(0 0 16px rgba(255, 198, 70, 0.85)); }
+  from { transform: scale(0.98); }
+  to   { transform: scale(1.03); }
 }
 
 /* ==================== TOP HORIZONTAL ORDER TICKET RAIL (ZERO OVEN OCCLUSION!) ==================== */
 .orders-top-rail {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 4px;
   pointer-events: none;
   overflow: visible;
 }
@@ -422,7 +447,7 @@ body,
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  padding-top: 6px;
+  padding-top: 4px;
   pointer-events: none;
 }
 
@@ -430,7 +455,7 @@ body,
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
+  gap: 5px;
   pointer-events: none;
 }
 
@@ -439,17 +464,17 @@ body,
   pointer-events: auto;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 9px 4px 6px;
+  gap: 4px;
+  padding: 3px 8px 3px 5px;
   border-radius: 999px;
   border: 1.5px solid #D9A441;
   background: rgba(62, 34, 16, 0.88);
   color: #FFF6DF;
   font-family: Georgia, serif;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
   cursor: pointer;
-  box-shadow: 0 3px 8px rgba(32, 16, 6, 0.38);
+  box-shadow: 0 2px 6px rgba(32, 16, 6, 0.34);
   transition: transform 0.12s ease;
   white-space: nowrap;
 }
@@ -459,8 +484,8 @@ body,
 }
 
 .side-craft-pill img {
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   object-fit: contain;
 }
 
@@ -535,13 +560,13 @@ html[data-theme='dark'] .turntable-stage {
   flex-shrink: 0;
 }
 
-/* Compact Scalloped Parchment Order Ticket on Top Kitchen Rail */
+/* Compact Scalloped Parchment Order Ticket on Top Kitchen Rail (zero expensive CSS filter!) */
 .order-ticket {
   pointer-events: auto;
   position: relative;
-  width: 76px;
-  min-height: 80px;
-  padding: 11px 4px 6px;
+  width: 68px;
+  min-height: 74px;
+  padding: 10px 4px 5px;
   background-image: url('/assets/ui/parchment_ticket.png');
   background-size: 100% 100%;
   background-repeat: no-repeat;
@@ -552,7 +577,6 @@ html[data-theme='dark'] .turntable-stage {
   border: none;
   background-color: transparent;
   cursor: pointer;
-  filter: drop-shadow(0 4px 8px rgba(42, 24, 10, 0.32));
   transition: transform 0.14s ease;
 }
 
@@ -565,15 +589,15 @@ html[data-theme='dark'] .turntable-stage {
 }
 
 @keyframes ticketBounce {
-  from { transform: translateY(0) scale(1); filter: drop-shadow(0 4px 10px rgba(240, 178, 52, 0.55)); }
-  to   { transform: translateY(-3px) scale(1.04); filter: drop-shadow(0 6px 14px rgba(248, 194, 66, 0.9)); }
+  from { transform: translateY(0) scale(1); }
+  to   { transform: translateY(-3px) scale(1.04); }
 }
 
 .order-ticket-tag {
-  font-size: 8px;
+  font-size: 7.5px;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   color: #8A4B1A;
 }
 
@@ -582,14 +606,14 @@ html[data-theme='dark'] .turntable-stage {
 }
 
 .order-ticket img.order-pastry-img {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   object-fit: contain;
 }
 
 .order-ticket-qty {
   font-family: Georgia, serif;
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-weight: 800;
   color: #462510;
 }
@@ -746,8 +770,8 @@ html[data-theme='dark'] .menu-slot-chip {
 .oven-dial-widget {
   pointer-events: auto;
   position: relative;
-  width: 96px;
-  height: 96px;
+  width: 78px;
+  height: 78px;
   background-image: url('/assets/ui/oven_timer_dial.png');
   background-size: contain;
   background-repeat: no-repeat;
@@ -755,7 +779,6 @@ html[data-theme='dark'] .menu-slot-chip {
   border: none;
   background-color: transparent;
   cursor: pointer;
-  filter: drop-shadow(0 5px 10px rgba(42, 24, 10, 0.45));
   transition: transform 0.14s ease;
 }
 
@@ -768,19 +791,19 @@ html[data-theme='dark'] .menu-slot-chip {
 }
 
 @keyframes sweetGlow {
-  from { transform: scale(1.0); filter: drop-shadow(0 0 10px rgba(255, 200, 52, 0.8)); }
-  to   { transform: scale(1.08); filter: drop-shadow(0 0 22px rgba(255, 214, 72, 1)); }
+  from { transform: scale(1.0); }
+  to   { transform: scale(1.08); }
 }
 
 .oven-dial-needle {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 22px;
-  height: 44px;
-  margin-left: -11px;
-  margin-top: -34px;
-  transform-origin: 50% 34px;
+  width: 18px;
+  height: 36px;
+  margin-left: -9px;
+  margin-top: -28px;
+  transform-origin: 50% 28px;
   pointer-events: none;
 }
 
@@ -923,11 +946,10 @@ html[data-theme='dark'] .counter-action-strip {
 }
 
 .active-recipe-pill img {
-  width: 42px;
-  height: 42px;
+  width: 36px;
+  height: 36px;
   object-fit: contain;
   flex-shrink: 0;
-  filter: drop-shadow(0 2px 3px rgba(58, 34, 18, 0.24));
 }
 
 .active-recipe-meta {
@@ -939,7 +961,7 @@ html[data-theme='dark'] .counter-action-strip {
 
 .active-recipe-name {
   font-family: Georgia, serif;
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 800;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -950,15 +972,16 @@ html[data-theme='dark'] .counter-action-strip {
 .shape-progress-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .shape-track {
-  width: 86px;
+  width: 62px;
   height: 7px;
   border-radius: 999px;
   background: rgba(120, 74, 38, 0.2);
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .shape-fill {
@@ -969,9 +992,10 @@ html[data-theme='dark'] .counter-action-strip {
 }
 
 .shape-hint-text {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   color: var(--ink-secondary);
+  white-space: nowrap;
 }
 
 /* Nano Banana Caramelized Wood Primary CTA Button */
@@ -979,15 +1003,16 @@ html[data-theme='dark'] .counter-action-strip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 42px;
-  padding: 6px 16px;
+  gap: 5px;
+  min-height: 38px;
+  padding: 5px 12px;
   background-image: url('/assets/ui/btn_wood_primary.png');
   background-size: 100% 100%;
   background-repeat: no-repeat;
   background-color: transparent;
   border: none;
   cursor: pointer;
+  flex-shrink: 0;
   font-family: Georgia, serif;
   font-size: 12.5px;
   font-weight: 800;
@@ -1534,4 +1559,215 @@ html[data-theme='dark'] .counter-action-strip {
 @keyframes coachFloat {
   from { transform: translate(-50%, 0); }
   to   { transform: translate(-50%, -6px); }
+}
+
+/* ==================== CRYSTAL-CLEAR 6-STEP INTERACTIVE SPOTLIGHT ONBOARDING ==================== */
+.onb-spotlight-root {
+  position: fixed;
+  inset: 0;
+  z-index: 620;
+  pointer-events: auto;
+  overflow: hidden;
+}
+
+/* 4-panel zero-tile-memory backdrop (eliminates WebView 9999px box-shadow tile overflow!) */
+.onb-dim-strip {
+  position: fixed;
+  background: rgba(18, 9, 4, 0.78);
+  pointer-events: auto;
+}
+
+.onb-spotlight-cutout {
+  position: fixed;
+  border-radius: 16px;
+  border: 3px solid #FFE270;
+  box-shadow: 0 0 0 3px rgba(255, 210, 72, 0.45), 0 0 18px rgba(255, 206, 68, 0.92);
+  pointer-events: none;
+  animation: spotlightPulse 1.15s ease-in-out infinite alternate;
+}
+
+@keyframes spotlightPulse {
+  from { transform: scale(1.0); border-color: #FFD95A; }
+  to   { transform: scale(1.025); border-color: #FFF4B8; }
+}
+
+.onb-spotlight-tag {
+  position: absolute;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #E89E28, #B56214);
+  border: 1.5px solid #FFF2B8;
+  color: #FFFDF6;
+  font-family: Georgia, serif;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  max-width: calc(100vw - 20px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+.onb-spotlight-tag.align-center {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.onb-spotlight-tag.align-left {
+  left: 0;
+}
+
+.onb-spotlight-tag.align-right {
+  right: 0;
+}
+
+.onb-spotlight-tag.tag-top {
+  top: -14px;
+}
+
+.onb-spotlight-tag.tag-bottom {
+  bottom: -14px;
+}
+
+/* Animated diagonal 1-finger swipe trail inside Dough Spotlight (Step 1) */
+.onb-swipe-demo {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.onb-swipe-trail {
+  width: 84px;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 232, 128, 0.1), #FFE57A);
+  transform: rotate(-32deg);
+}
+
+.onb-swipe-dot {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 3px solid #FFF7CF;
+  background: rgba(242, 174, 46, 0.85);
+  box-shadow: 0 0 14px #FFE270;
+  animation: swipeGlide 1.3s ease-in-out infinite;
+}
+
+@keyframes swipeGlide {
+  0%   { transform: translate(-36px, 22px) scale(0.85); opacity: 0.3; }
+  25%  { opacity: 1; }
+  80%  { transform: translate(36px, -22px) scale(1.08); opacity: 1; }
+  100% { transform: translate(42px, -26px) scale(0.75); opacity: 0; }
+}
+
+/* Floating Parchment Guide Card positioned cleanly opposite the Spotlight Cutout */
+.onb-guide-card {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(376px, calc(100vw - 20px));
+  padding: 13px 14px 12px;
+  border-radius: 20px;
+  background: var(--parchment-bg);
+  border: 3px solid #E2AD42;
+  box-shadow: 0 10px 28px rgba(14, 7, 3, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 630;
+}
+
+.onb-guide-card.dock-top {
+  top: calc(14px + var(--safe-top));
+}
+
+.onb-guide-card.dock-bottom {
+  bottom: calc(var(--banner-height) + var(--safe-bottom) + 12px);
+}
+
+.onb-card-pointer {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  background: var(--parchment-bg);
+  border-left: 3px solid #E2AD42;
+  border-top: 3px solid #E2AD42;
+}
+
+.onb-card-pointer.point-up {
+  top: -10px;
+  transform: rotate(45deg);
+}
+
+.onb-card-pointer.point-down {
+  bottom: -10px;
+  transform: rotate(225deg);
+}
+
+.onb-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.onb-step-icon {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  flex-shrink: 0;
+  border-radius: 12px;
+  padding: 4px;
+  background: var(--parchment-alt);
+  border: 1.5px solid var(--parchment-border);
+}
+
+.onb-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.onb-step-pill {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #6D3F1E;
+  color: #FFE49E;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.onb-step-title {
+  font-family: Georgia, serif;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--ink-primary);
+  line-height: 1.22;
+}
+
+.onb-step-body {
+  margin: 0;
+  font-size: 12.2px;
+  line-height: 1.46;
+}
+
+.onb-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.onb-btn-sm {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 11.5px;
 }

@@ -35,7 +35,7 @@ function makeSoftCircleSprite(): THREE.CanvasTexture {
  *  - Golden butter-glaze sparkles & ribbon-wrap golden wheat confetti
  */
 export class BakeryParticles {
-  private readonly maxCount = 260;
+  private readonly maxCount: number;
   private pool: ParticleItem[] = [];
   private positions: Float32Array;
   private colors: Float32Array;
@@ -46,10 +46,13 @@ export class BakeryParticles {
   // Ambient floating sunlit flour dust motes (always gently drifting)
   private motesGeometry: THREE.BufferGeometry;
   public motesPoints: THREE.Points;
-  private moteCount = 65;
+  private moteCount: number;
   private motePhases: Float32Array;
+  private moteFrame = 0;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, isMobile = false) {
+    this.maxCount = isMobile ? 120 : 220;
+    this.moteCount = isMobile ? 28 : 56;
     const sprite = makeSoftCircleSprite();
 
     // 1. Pooled interactive VFX particles
@@ -273,23 +276,26 @@ export class BakeryParticles {
       this.geometry.attributes.color.needsUpdate = true;
     }
 
-    // 2. Update sunlit floating flour dust motes
-    const mAttr = this.motesGeometry.attributes.position as THREE.BufferAttribute;
-    const arr = mAttr.array as Float32Array;
-    const speedMul = rushActive ? 1.85 : 1.0;
-    for (let i = 0; i < this.moteCount; i++) {
-      const ph = this.motePhases[i];
-      arr[i * 3] += Math.sin(elapsed * 0.42 + ph) * dt * 0.08 * speedMul;
-      arr[i * 3 + 1] += dt * (0.045 + 0.03 * Math.cos(ph)) * speedMul;
-      arr[i * 3 + 2] += Math.cos(elapsed * 0.35 + ph * 1.4) * dt * 0.06 * speedMul;
-      if (arr[i * 3 + 1] > 2.95) {
-        arr[i * 3 + 1] = 0.72;
-        arr[i * 3] = -2.0 + Math.random() * 4.0;
+    // 2. Update sunlit floating flour dust motes (throttle buffer upload every 2nd frame for smooth mobile FPS)
+    this.moteFrame++;
+    if (this.moteFrame % 2 === 0) {
+      const mAttr = this.motesGeometry.attributes.position as THREE.BufferAttribute;
+      const arr = mAttr.array as Float32Array;
+      const speedMul = (rushActive ? 1.85 : 1.0) * 2.0;
+      for (let i = 0; i < this.moteCount; i++) {
+        const ph = this.motePhases[i];
+        arr[i * 3] += Math.sin(elapsed * 0.42 + ph) * dt * 0.08 * speedMul;
+        arr[i * 3 + 1] += dt * (0.045 + 0.03 * Math.cos(ph)) * speedMul;
+        arr[i * 3 + 2] += Math.cos(elapsed * 0.35 + ph * 1.4) * dt * 0.06 * speedMul;
+        if (arr[i * 3 + 1] > 2.95) {
+          arr[i * 3 + 1] = 0.72;
+          arr[i * 3] = -2.0 + Math.random() * 4.0;
+        }
       }
+      mAttr.needsUpdate = true;
+      const moteMat = this.motesPoints.material as THREE.PointsMaterial;
+      moteMat.color.setHex(rushActive ? 0xffd561 : 0xfff0c8);
+      moteMat.opacity = rushActive ? 0.72 : 0.42;
     }
-    mAttr.needsUpdate = true;
-    const moteMat = this.motesPoints.material as THREE.PointsMaterial;
-    moteMat.color.setHex(rushActive ? 0xffd561 : 0xfff0c8);
-    moteMat.opacity = rushActive ? 0.72 : 0.42;
   }
 }

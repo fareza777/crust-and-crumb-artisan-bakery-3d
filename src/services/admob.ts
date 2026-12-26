@@ -40,7 +40,7 @@ class AdMobService {
   private removeAds = false;
   private lastInterstitialAt = 0;
 
-  public async init(removeAdsPurchased: boolean): Promise<void> {
+  public async init(removeAdsPurchased: boolean, showBannerImmediately = false): Promise<void> {
     this.removeAds = removeAdsPurchased;
     this.updateBannerSlotDom();
 
@@ -54,7 +54,7 @@ class AdMobService {
         initializeForTesting: !AD_CONFIG.USE_PRODUCTION_ADS,
       });
       this.initialized = true;
-      if (!this.removeAds) {
+      if (!this.removeAds && showBannerImmediately) {
         await this.showSafeBanner();
       }
     } catch {

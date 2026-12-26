@@ -1,11 +1,11 @@
 import './ui/styles.css';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { SplashScreen } from '@capacitor/splash-screen';
 import { BakeryScene } from './engine/BakeryScene';
 import { GameController, getCraftGestureForRecipe } from './game/GameController';
 import { HudController } from './ui/HudController';
 import { playDualSplashSequence } from './ui/SplashController';
+import { adMobService } from './services/admob';
 import { asmrAudio } from './audio/asmrAudio';
 
 async function bootstrap(): Promise<void> {
@@ -13,11 +13,6 @@ async function bootstrap(): Promise<void> {
   const hudRoot = document.getElementById('hud-root') as HTMLElement;
   const modalRoot = document.getElementById('modal-root') as HTMLElement;
   const splashRoot = document.getElementById('splash-root') as HTMLElement;
-
-  // Dismiss native Android 12+ splash immediately so our dual sequential splashes take over cleanly
-  if (Capacitor.isNativePlatform()) {
-    SplashScreen.hide().catch(() => {});
-  }
 
   let scene!: BakeryScene;
   let hud!: HudController;
@@ -45,7 +40,6 @@ async function bootstrap(): Promise<void> {
       hud.showCallout(callout, pt);
     },
     onOfflineEarnings: (report) => {
-      // Queue until splash finishes
       pendingOfflineReport = report;
     },
     onDaySummary: (report) => {
@@ -62,18 +56,21 @@ async function bootstrap(): Promise<void> {
     },
     onBranchChanged: (branch) => {
       scene?.applyBranchSkin(branch);
+      scene?.requestShadowRefresh();
     },
     onThemeChanged: (theme) => {
       document.documentElement.setAttribute('data-theme', theme);
       const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', theme === 'dark' ? '#181A26' : '#FBF3E4');
+      if (meta) meta.setAttribute('content', theme === 'dark' ? '#181A26' : '#F6ECDB');
       scene?.setTheme(theme);
+      scene?.requestShadowRefresh();
     },
     onDecorChanged: (decor) => {
       scene?.applyWorkshopDecor(decor);
     },
     onDayProgressChanged: (progress01) => {
       scene?.setDayProgress(progress01);
+      scene?.requestShadowRefresh();
     },
   });
 
@@ -105,9 +102,21 @@ async function bootstrap(): Promise<void> {
     },
   });
 
-  hud = new HudController(hudRoot, modalRoot, game, (rid) => scene.getPastryTemplate(rid));
+  hud = new HudController(
+    hudRoot,
+    modalRoot,
+    game,
+    (rid) => scene.getPastryTemplate(rid),
+    (isFullModalOpen) => scene.setPaused(isFullModalOpen),
+    () => ({
+      dough: scene.getCounterScreenAnchor(),
+      oven: scene.getOvenScreenAnchor(),
+      showcase: scene.getShowcaseScreenAnchor(),
+    })
+  );
 
-  // Load 3D Blender GLB diorama + 80 pastries + 5 raw doughs + Cycles lightmaps + save state in parallel behind Splash 1!
+  // Load 3D Blender GLB diorama + 80 pastries + 5 raw doughs + Cycles lightmaps in parallel behind Splash 1!
+  // 3D rendering remains PAUSED until Dual Splashes finish so splashes never drop frames on mobile!
   const preloadPromise = Promise.all([game.init(), scene.loadAssets()]).then(() => {
     scene.syncUpgrades(game.save.upgrades);
     scene.applyBranchSkin(game.getCurrentBranch());
@@ -128,17 +137,18 @@ async function bootstrap(): Promise<void> {
   };
   window.addEventListener('pointerdown', unlockOnce, { passive: true });
 
-  // Safe background/resume handling for Android & Web
+  let appVisible = true;
   document.addEventListener('visibilitychange', () => {
-    const visible = document.visibilityState === 'visible';
-    asmrAudio.handleVisibility(visible);
-    if (!visible && game.save) {
+    appVisible = document.visibilityState === 'visible';
+    asmrAudio.handleVisibility(appVisible);
+    if (!appVisible && game.save) {
       game.requestSave(true);
     }
   });
 
   if (Capacitor.isNativePlatform()) {
     CapApp.addListener('appStateChange', ({ isActive }) => {
+      appVisible = isActive;
       asmrAudio.handleVisibility(isActive);
       if (!isActive && game.save) game.requestSave(true);
     });
@@ -147,32 +157,44 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // Play Dual Sequential Splashes: 1. Crust & Crumb Emblem -> 2. F7 Developer Official Silent Video
+  // 1. Play Dual Sequential Splashes at full 60 FPS (1. Crust & Crumb Emblem -> 2. F7 Developer Official Silent Video)
   await playDualSplashSequence(splashRoot, preloadPromise);
 
-  // Show interactive onboarding on first launch, or Offline Bakery Earnings on returning launch
-  if (!game.save.onboardingDone) {
+  // 2. Render first crisp 3D bakery frame immediately, then show safe-area AdMob Banner AFTER splashes!
+  scene.setPaused(false);
+  scene.renderFrame(0.016);
+  if (!game.save.removeAdsPurchased) {
+    void adMobService.showSafeBanner();
+  }
+
+  // 3. Show crystal-clear 6-Step Interactive Spotlight Onboarding on first launch (or v2 tour upgrade!), or Offline Earnings!
+  if (!game.save.onboardingDone || (game.save.onboardingVersion || 0) < 2) {
     hud.showOnboardingIfNeeded();
   } else if (pendingOfflineReport) {
     hud.showOfflineModal(pendingOfflineReport);
     pendingOfflineReport = null;
   }
 
-  // Main 60 FPS Simulation Tick synchronized with Three.js render loop
+  // 4. Single Unified 60 FPS Simulation + Three.js Render Loop (ZERO duplicate RAF loops!)
   let lastTs = performance.now();
-  const simTick = (now: number) => {
-    requestAnimationFrame(simTick);
+  const unifiedLoop = (now: number) => {
+    requestAnimationFrame(unifiedLoop);
+    if (!appVisible) return;
     const dt = Math.min(0.05, (now - lastTs) / 1000);
     lastTs = now;
+
     game.update(dt);
     scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, true);
     scene.syncOvenDecks(game.ovenDecks);
     scene.syncCafeBarState(game.save.activeDrinkId, game.drinkBrewing, Boolean(game.readyDrinkId));
     scene.setRushMode(game.rushSecondsLeft > 0);
     scene.setVanPresent(game.hasVanOrder());
-    hud.updateLiveGauges(scene.getOvenDeckScreenPositions());
+    scene.renderFrame(dt);
+
+    const anyBusyDeck = game.ovenDecks.some((d) => d.state !== 'empty');
+    hud.updateLiveGauges(anyBusyDeck ? scene.getOvenDeckScreenPositions() : undefined);
   };
-  requestAnimationFrame(simTick);
+  requestAnimationFrame(unifiedLoop);
 }
 
 bootstrap().catch((err) => {

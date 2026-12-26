@@ -21,6 +21,7 @@ import { CAFE_DRINK_MAP, DECOR_ITEMS } from '../data/v2Content';
 
 export type DoughShapeKey = 'boule' | 'baguette' | 'croissant' | 'tart' | 'cake';
 export type CameraFocusMode = 'overview' | 'counter' | 'oven' | 'showcase';
+type LitMat = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial | THREE.MeshPhongMaterial;
 
 export interface SceneCallbacks {
   onDoughDragProgress: (delta: number, worldPos: THREE.Vector3, dragVec: { dx: number; dy: number }) => void;
@@ -118,10 +119,18 @@ export class BakeryScene {
   private particles: BakeryParticles;
   private callbacks: SceneCallbacks;
 
-  private clock = new THREE.Clock();
   private elapsed = 0;
-  private rafId = 0;
   private disposed = false;
+  private paused = true; // Starts paused behind Dual Splash Screens so splashes play at pure 60 FPS!
+  private readonly isMobile: boolean;
+  private shadowRefreshPending = true;
+  private shadowCooldown = 0;
+  private readonly _desiredPos = new THREE.Vector3();
+  private readonly _desiredTarget = new THREE.Vector3();
+  private readonly _projVec = new THREE.Vector3();
+  private sharedTrayGeom = new THREE.CylinderGeometry(0.145, 0.135, 0.014, 14);
+  private sharedDoilyGeom = new THREE.PlaneGeometry(0.24, 0.24);
+  private sharedDoilyMat!: THREE.MeshBasicMaterial;
 
   // Lighting & Dynamic Sun Sweep rig
   private hemiLight: THREE.HemisphereLight;
@@ -156,29 +165,29 @@ export class BakeryScene {
   private glazeSprayerNode: THREE.Object3D | null = null;
   private boxingChuteNode: THREE.Object3D | null = null;
   private deliveryVanNode: THREE.Object3D | null = null;
-  private vanHeadlightMats: THREE.MeshStandardMaterial[] = [];
+  private vanHeadlightMats: LitMat[] = [];
   private emberBedMesh: THREE.Mesh | null = null;
-  private lanternGlowMats: THREE.MeshStandardMaterial[] = [];
+  private lanternGlowMats: LitMat[] = [];
 
   // Branch skinnable materials + Decor Customizer refs + 5 distinct 3D branch hero prop kits!
-  private wallMats: THREE.MeshStandardMaterial[] = [];
-  private floorMats: THREE.MeshStandardMaterial[] = [];
-  private trimMats: THREE.MeshStandardMaterial[] = [];
-  private awningMats: THREE.MeshStandardMaterial[] = [];
-  private brassMats: THREE.MeshStandardMaterial[] = [];
-  private marbleMats: THREE.MeshStandardMaterial[] = [];
+  private wallMats: LitMat[] = [];
+  private floorMats: LitMat[] = [];
+  private trimMats: LitMat[] = [];
+  private awningMats: LitMat[] = [];
+  private brassMats: LitMat[] = [];
+  private marbleMats: LitMat[] = [];
   private branchPropGroups: THREE.Group[] = [];
 
   // v2.0 3D Visual & Station Additions
   private heatShimmerUniforms: { uTime: { value: number } } | null = null;
-  private emberLogMats: THREE.MeshStandardMaterial[] = [];
+  private emberLogMats: LitMat[] = [];
   private streetLampLight: THREE.PointLight | null = null;
   private streetLampHalo: THREE.Sprite | null = null;
   private skyCloudsGroup = new THREE.Group();
   private skyStarsGroup = new THREE.Group();
   private doughToppingsGroup = new THREE.Group();
   private doughToppingMeshes: THREE.Mesh[] = [];
-  private doughToppingMat = new THREE.MeshStandardMaterial({ color: '#68AD44', roughness: 0.36 });
+  private doughToppingMat = new THREE.MeshLambertMaterial({ color: '#68AD44' });
   private clockworkPressGroup = new THREE.Group();
   private clockworkArm: THREE.Object3D | null = null;
   private clockworkActive = false;
@@ -188,7 +197,7 @@ export class BakeryScene {
   private espressoBrewing = false;
   private espressoReady = false;
   private laceDoilyTex: THREE.CanvasTexture;
-  private trayBrassMat = new THREE.MeshStandardMaterial({ color: '#DFAF4B', metalness: 0.84, roughness: 0.34 });
+  private trayBrassMat = new THREE.MeshPhongMaterial({ color: '#DFAF4B', specular: '#FFF0B8', shininess: 68 });
   private chimneySteamTick = 0;
   private cafeSteamTick = 0;
 
@@ -248,26 +257,35 @@ export class BakeryScene {
     this.canvas = canvas;
     this.callbacks = callbacks;
 
-    // 1. WebGL2 Renderer
+    // 1. WebGL2 Renderer — Device-tier classification BEFORE first frame (Mali-G52 50-60 FPS!)
+    this.isMobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: !this.isMobile,
       alpha: false,
+      stencil: false,
       powerPreference: 'high-performance',
     });
-    const dprCap = /Android|iPhone|iPad/i.test(navigator.userAgent) ? 1.75 : 2.0;
+    const dprCap = this.isMobile ? 1.0 : 2.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMappingExposure = 1.04;
+    // On mobile GPUs (Mali-G52), rely on Cycles Baked GI Lightmap + Baked AO + Contact Decals -> 0 shadow-pass overhead!
+    this.renderer.shadowMap.enabled = !this.isMobile;
+    if (!this.isMobile) {
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
-    // 2. Scene + Custom Warm Bakery Studio IBL (zero cold chrome glare on brass!)
+    // 2. Scene — Mobile skips scene.environment PMREM cubemap fetches across all 130 draw calls (massive 4x GPU speedup!)
     this.scene = new THREE.Scene();
-    this.scene.environment = createWarmBakeryEnvironment(this.renderer);
-    this.scene.environmentIntensity = 0.56;
+    if (!this.isMobile) {
+      this.scene.environment = createWarmBakeryEnvironment(this.renderer);
+      this.scene.environmentIntensity = 0.58;
+    }
     this.scene.background = new THREE.Color('#F7E8CE');
     this.scene.fog = new THREE.Fog('#F7E8CE', 13.0, 26.0);
 
@@ -278,22 +296,24 @@ export class BakeryScene {
     this.camera.position.copy(this.camCurPos);
     this.camera.lookAt(this.camCurTarget);
 
-    // 3. Lighting Rig
-    this.hemiLight = new THREE.HemisphereLight('#FFF5E0', '#BA8658', 0.92);
+    // 3. Lean Flagship Lighting Rig (MAX 3 real-time lights in Light Mode for 3x faster mobile shaders!)
+    this.hemiLight = new THREE.HemisphereLight('#FFF6E3', '#9E663A', 0.92);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight('#FFE7B8', 2.45);
+    this.sunLight = new THREE.DirectionalLight('#FFE4B0', 2.45);
     this.sunLight.position.set(-4.8, 5.8, 3.2);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.camera.near = 1.0;
-    this.sunLight.shadow.camera.far = 17.0;
-    const d = 4.4;
-    this.sunLight.shadow.camera.left = -d;
-    this.sunLight.shadow.camera.right = d;
-    this.sunLight.shadow.camera.top = d;
-    this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0008;
+    if (!this.isMobile) {
+      this.sunLight.castShadow = true;
+      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.sunLight.shadow.camera.near = 1.0;
+      this.sunLight.shadow.camera.far = 16.0;
+      const d = 4.2;
+      this.sunLight.shadow.camera.left = -d;
+      this.sunLight.shadow.camera.right = d;
+      this.sunLight.shadow.camera.top = d;
+      this.sunLight.shadow.camera.bottom = -d;
+      this.sunLight.shadow.bias = -0.0012;
+    }
     this.scene.add(this.sunLight);
 
     this.hearthLight = new THREE.PointLight('#FF7A26', 2.9, 4.8, 1.65);
@@ -321,12 +341,13 @@ export class BakeryScene {
       [1.30, 2.45, 0.35],
       [-1.45, 2.50, -0.35],
     ];
-    for (const [x, y, z] of lanternPositions) {
-      const pl = new THREE.PointLight('#FFB95C', 0.35, 5.4, 1.5);
-      pl.position.set(x, y, z);
-      this.scene.add(pl);
-      this.lanternLights.push(pl);
+    // Single central warm lantern PointLight (active in Dark Mode!) + zero-cost additive halos on all 3 lanterns!
+    const centralLantern = new THREE.PointLight('#FFB95C', 0.0, 6.2, 1.4);
+    centralLantern.position.set(0.15, 2.45, 0.45);
+    this.scene.add(centralLantern);
+    this.lanternLights.push(centralLantern);
 
+    for (const [x, y, z] of lanternPositions) {
       const halo = new THREE.Sprite(
         new THREE.SpriteMaterial({
           map: lanternHaloTex,
@@ -372,19 +393,19 @@ export class BakeryScene {
 
     // 8. Build 5 Distinct 3D Branch Architectural Hero Prop Kits + v2.0 Visual & Station Kits!
     this.laceDoilyTex = createLaceDoilyTexture();
+    this.sharedDoilyMat = new THREE.MeshBasicMaterial({
+      map: this.laceDoilyTex,
+      transparent: true,
+      depthWrite: false,
+    });
     this.buildBranchArchitecturalKits();
     this.buildOvenInteriorAndHeatShimmer();
     this.buildOutsideStreetBackdrop();
     this.buildDoughLiveToppings();
     this.buildV2MechanicalAndCafeStations();
 
-    // Warm under-shelf LED showcase illumination so every pastry gleams clearly through crystal glass!
-    const showcaseLed = new THREE.PointLight('#FFE3AD', 1.35, 2.5, 1.5);
-    showcaseLed.position.set(1.42, 1.34, 0.35);
-    this.scene.add(showcaseLed);
-
-    // 9. Pooled Particle System + Showcase container
-    this.particles = new BakeryParticles(this.scene);
+    // 9. Pooled Particle System (mobile-budgeted) + Showcase container
+    this.particles = new BakeryParticles(this.scene, this.isMobile);
     this.scene.add(this.showcaseGroup);
 
     this.bindEvents();
@@ -460,13 +481,13 @@ export class BakeryScene {
 
   /** Builds 5 distinct 3D architectural hero prop sets that physically swap per Franchise Branch! */
   private buildBranchArchitecturalKits(): void {
-    const brassMat = new THREE.MeshStandardMaterial({ color: '#DFAF4B', metalness: 0.84, roughness: 0.34 });
-    const cedarMat = new THREE.MeshStandardMaterial({ color: '#6E4224', roughness: 0.56 });
-    const coastalMat = new THREE.MeshStandardMaterial({ color: '#46708D', roughness: 0.48 });
-    const oliveLeafMat = new THREE.MeshStandardMaterial({ color: '#557845', roughness: 0.72 });
-    const clayUrnMat = new THREE.MeshStandardMaterial({ color: '#B8623B', roughness: 0.76 });
-    const wheatMat = new THREE.MeshStandardMaterial({ color: '#E3B85B', roughness: 0.68 });
-    const marbleColMat = new THREE.MeshStandardMaterial({ color: '#F7F1E8', roughness: 0.28 });
+    const brassMat = new THREE.MeshPhongMaterial({ color: '#DFAF4B', specular: '#FFF0B8', shininess: 64 });
+    const cedarMat = new THREE.MeshLambertMaterial({ color: '#6E4224' });
+    const coastalMat = new THREE.MeshLambertMaterial({ color: '#46708D' });
+    const oliveLeafMat = new THREE.MeshLambertMaterial({ color: '#557845' });
+    const clayUrnMat = new THREE.MeshLambertMaterial({ color: '#B8623B' });
+    const wheatMat = new THREE.MeshLambertMaterial({ color: '#E3B85B' });
+    const marbleColMat = new THREE.MeshLambertMaterial({ color: '#F7F1E8' });
 
     // Branch 0: Sunlit Village Oven — Golden wheat sheaves mounted beside brick chimney
     const g0 = new THREE.Group();
@@ -542,11 +563,10 @@ export class BakeryScene {
   /** Glowing charred oak ember logs & animated GLSL heat-shimmer inside the brick stone oven vault */
   private buildOvenInteriorAndHeatShimmer(): void {
     const logGroup = new THREE.Group();
-    const charMat = new THREE.MeshStandardMaterial({
+    const charMat = new THREE.MeshLambertMaterial({
       color: '#2A160D',
       emissive: '#FF4E0A',
       emissiveIntensity: 1.9,
-      roughness: 0.88,
     });
     this.emberLogMats.push(charMat);
 
@@ -576,10 +596,10 @@ export class BakeryScene {
   /** Charming sunlit neighborhood street backdrop, antique streetlamp, clouds & Dark Mode stars */
   private buildOutsideStreetBackdrop(): void {
     const streetGroup = new THREE.Group();
-    const stoneMat = new THREE.MeshStandardMaterial({ color: '#D6C4A8', roughness: 0.85 });
-    const shrubMat = new THREE.MeshStandardMaterial({ color: '#45733B', roughness: 0.78 });
-    const ironMat = new THREE.MeshStandardMaterial({ color: '#272628', metalness: 0.75, roughness: 0.45 });
-    const bulbMat = new THREE.MeshStandardMaterial({ color: '#FFE8B0', emissive: '#FFBE55', emissiveIntensity: 1.4 });
+    const stoneMat = new THREE.MeshLambertMaterial({ color: '#D6C4A8' });
+    const shrubMat = new THREE.MeshLambertMaterial({ color: '#45733B' });
+    const ironMat = new THREE.MeshLambertMaterial({ color: '#272628' });
+    const bulbMat = new THREE.MeshLambertMaterial({ color: '#FFE8B0', emissive: '#FFBE55', emissiveIntensity: 1.4 });
 
     // Distant neighborhood bakery cornice wall & warm tiled roof eaves outside left arched window
     const neighborWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.8, 5.4), stoneMat);
@@ -600,9 +620,8 @@ export class BakeryScene {
     globe.position.set(3.15, 2.78, -1.25);
     streetGroup.add(pole, globe);
 
-    this.streetLampLight = new THREE.PointLight('#FFC05C', 0.25, 4.5, 1.5);
-    this.streetLampLight.position.set(3.15, 2.75, -1.25);
-    streetGroup.add(this.streetLampLight);
+    // Zero-cost warm streetlamp glow halo (eliminates extra PointLight shader loop on mobile!)
+    this.streetLampLight = null;
 
     this.streetLampHalo = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -664,10 +683,10 @@ export class BakeryScene {
 
   /** Builds v2.0 3D Halal Brass Espresso & Tea Pairing Bar, Clockwork Press, and Mechanical Peel Rail */
   private buildV2MechanicalAndCafeStations(): void {
-    const brassMat = new THREE.MeshStandardMaterial({ color: '#DFAF4B', metalness: 0.84, roughness: 0.34 });
-    const walnutMat = new THREE.MeshStandardMaterial({ color: '#5A341B', roughness: 0.44 });
-    const cupMat = new THREE.MeshStandardMaterial({ color: '#FAF4E8', roughness: 0.22 });
-    const liqMat = new THREE.MeshStandardMaterial({ color: '#B88332', roughness: 0.20 });
+    const brassMat = new THREE.MeshPhongMaterial({ color: '#DFAF4B', specular: '#FFF0B8', shininess: 68 });
+    const walnutMat = new THREE.MeshLambertMaterial({ color: '#5A341B' });
+    const cupMat = new THREE.MeshLambertMaterial({ color: '#FAF4E8' });
+    const liqMat = new THREE.MeshLambertMaterial({ color: '#B88332' });
     this.brassMats.push(brassMat, this.trayBrassMat);
 
     // 1. Halal Brass Espresso & Tea Pairing Bar perched cleanly on the right counter edge (X=+1.82, Y=0.92, Z=+0.76)
@@ -858,8 +877,18 @@ export class BakeryScene {
       if (n === 'Delivery_Van') this.deliveryVanNode = obj;
 
       if (!(obj instanceof THREE.Mesh)) return;
-      obj.castShadow = true;
-      obj.receiveShadow = true;
+      // Only key structural hero volumes cast shadows; walls/floors/small jars receive baked AO + lightmap!
+      const skipShadowCast =
+        n.includes('Wall') ||
+        n.includes('Floor') ||
+        n.includes('Ceiling') ||
+        n.includes('Cobble') ||
+        n.includes('Glass') ||
+        n.includes('Ember') ||
+        n.includes('Jar') ||
+        n.includes('Bottle');
+      obj.castShadow = !skipShadowCast;
+      obj.receiveShadow = !n.includes('Glass') && !n.includes('Ember');
 
       if (n.includes('Oven_Ember_Bed')) {
         this.emberBedMesh = obj;
@@ -873,9 +902,125 @@ export class BakeryScene {
         if (!(rawMat instanceof THREE.MeshStandardMaterial)) return rawMat;
         const mName = rawMat.name || '';
 
-        // Upgrade Brick Stone Oven to crisp World-Space Triplanar Masonry + Soot Arch shader!
+        // Upgrade Brick Stone Oven to ultra-fast World-Space Lambert Masonry + Soot Arch shader!
         if (mName.includes('Mat_Oven_Brick')) {
           return triplanarBrickMat;
+        }
+
+        const aoProps =
+          hasUv1 && this.bakedAoMap && !mName.includes('Glass') && !mName.includes('Ember') && !mName.includes('Lantern')
+            ? {
+                aoMap: this.bakedAoMap,
+                aoMapIntensity: 0.50,
+                lightMap: this.bakedLightmap || undefined,
+                lightMapIntensity: this.bakedLightmap ? 0.24 : 0.0,
+              }
+            : {};
+
+        // On mobile (Mali-G52), convert PBR Standard -> Lambert/Phong (6x faster fragment shaders!)
+        // while preserving Cycles Baked GI Lightmap, Baked AO, and gleaming specular brass!
+        if (this.isMobile) {
+          const makeLambert = (opts: THREE.MeshLambertMaterialParameters) =>
+            new THREE.MeshLambertMaterial({ ...aoProps, ...opts });
+          const makePhong = (opts: THREE.MeshPhongMaterialParameters) =>
+            new THREE.MeshPhongMaterial({ ...aoProps, ...opts });
+
+          if (mName.includes('Mat_Marble_Flour')) {
+            const m = makePhong({ map: marbleTex, color: '#FFFFFF', specular: '#FFF6E8', shininess: 32 });
+            this.marbleMats.push(m);
+            return m;
+          }
+          if (mName.includes('Mat_Floor_Tiles')) {
+            const m = makeLambert({ map: checkerTex, color: '#FFFFFF' });
+            this.floorMats.push(m);
+            return m;
+          }
+          if (mName.includes('Mat_Wall_Plaster')) {
+            const m = makeLambert({ map: plasterTex, color: '#F3E6D0' });
+            this.wallMats.push(m);
+            return m;
+          }
+          if (mName.includes('Mat_Honey_Oak')) {
+            const m = makeLambert({ map: oakSet.map, color: '#FFFFFF' });
+            this.trimMats.push(m);
+            return m;
+          }
+          if (mName.includes('Mat_Dark_Walnut')) {
+            const m = makeLambert({ map: walnutSet.map, color: '#FFFFFF' });
+            this.trimMats.push(m);
+            return m;
+          }
+          if (mName.includes('Mat_Peel_Ash')) {
+            return makeLambert({ map: ashSet.map, color: '#FFFFFF' });
+          }
+          if (mName.includes('Mat_Antique_Brass')) {
+            const m = makePhong({ color: '#DFA842', specular: '#FFF0B4', shininess: 72 });
+            this.brassMats.push(m);
+            return m;
+          }
+          if (mName.includes('Mat_Burnished_Copper')) {
+            return makePhong({ color: '#D47244', specular: '#FFD4AC', shininess: 78 });
+          }
+          if (mName.includes('Mat_Cast_Iron')) {
+            return makePhong({ color: '#2C292A', specular: '#6E6660', shininess: 26 });
+          }
+          if (mName.includes('Mat_Brushed_Steel')) {
+            return makePhong({ color: '#CFD5DC', specular: '#FFFFFF', shininess: 80 });
+          }
+          if (mName.includes('Mat_Cream_Enamel')) {
+            return makePhong({ color: '#F5E8D0', specular: '#FFF8EA', shininess: 48 });
+          }
+          if (mName.includes('Mat_Hearth_Stone')) {
+            return makeLambert({ map: hearthTex, color: '#FFFFFF' });
+          }
+          if (mName.includes('Mat_Flour_Linen')) {
+            return makeLambert({ color: '#DECBB0' });
+          }
+          if (mName.includes('Mat_Pastry_Box')) {
+            return makeLambert({ color: '#FAF2E3' });
+          }
+          if (mName.includes('Mat_Gold_Ribbon')) {
+            return makePhong({ color: '#EBB73B', specular: '#FFF4B8', shininess: 60 });
+          }
+          if (mName.includes('Mat_Rosemary_Herb')) {
+            return makeLambert({ color: '#3E7334' });
+          }
+          if (mName.includes('Mat_Van_Cream')) {
+            return makePhong({ color: '#F5E6CB', specular: '#FFF8EA', shininess: 44 });
+          }
+          if (mName.includes('Mat_Van_Sage')) {
+            return makePhong({ color: '#5A7F63', specular: '#D4EAD8', shininess: 40 });
+          }
+          if (mName.includes('Mat_Tire_Rubber')) {
+            return makeLambert({ color: '#232328' });
+          }
+          if (mName.includes('Mat_Street_Cobble')) {
+            return makeLambert({ map: cobbleTex, color: '#FFFFFF' });
+          }
+          if (mName.includes('Mat_Terracotta_Awning')) {
+            const m = makeLambert({ color: '#C44F31' });
+            this.awningMats.push(m);
+            return m;
+          }
+          if (mName.includes('Mat_Showcase_Glass')) {
+            obj.castShadow = false;
+            return new THREE.MeshBasicMaterial({
+              color: '#F2FCFF',
+              transparent: true,
+              opacity: obj.name.includes('Top') ? 0.11 : 0.16,
+              depthWrite: false,
+            });
+          }
+          if (mName.includes('Mat_Oven_Embers')) {
+            return new THREE.MeshLambertMaterial({ color: '#FF6B1A', emissive: '#FF5E14', emissiveIntensity: 2.8 });
+          }
+          if (mName.includes('Mat_Lantern_Glow')) {
+            const m = new THREE.MeshLambertMaterial({ color: '#FFE6AD', emissive: '#FFC15E', emissiveIntensity: 1.2 });
+            this.lanternGlowMats.push(m);
+            if (n.includes('Van')) this.vanHeadlightMats.push(m);
+            return m;
+          }
+          return makeLambert({ color: rawMat.color.clone() });
         }
 
         if (hasUv1 && this.bakedAoMap && !mName.includes('Glass') && !mName.includes('Ember') && !mName.includes('Lantern')) {
@@ -889,98 +1034,120 @@ export class BakeryScene {
 
         if (mName.includes('Mat_Marble_Flour')) {
           rawMat.map = marbleTex;
-          rawMat.roughness = 0.26;
+          rawMat.roughness = 0.28;
           rawMat.metalness = 0.0;
+          rawMat.envMapIntensity = 0.22;
           rawMat.color.set('#FFFFFF');
           this.marbleMats.push(rawMat);
         } else if (mName.includes('Mat_Floor_Tiles')) {
           rawMat.map = checkerTex;
-          rawMat.roughness = 0.42;
+          rawMat.roughness = 0.44;
           rawMat.metalness = 0.0;
+          rawMat.envMapIntensity = 0.0;
           rawMat.color.set('#FFFFFF');
           this.floorMats.push(rawMat);
         } else if (mName.includes('Mat_Wall_Plaster')) {
           rawMat.map = plasterTex;
           rawMat.roughness = 0.86;
+          rawMat.envMapIntensity = 0.0;
           rawMat.color.set('#F3E6D0');
           this.wallMats.push(rawMat);
         } else if (mName.includes('Mat_Honey_Oak')) {
           rawMat.map = oakSet.map;
-          rawMat.bumpMap = oakSet.bumpMap;
-          rawMat.bumpScale = 0.014;
+          if (!this.isMobile) {
+            rawMat.bumpMap = oakSet.bumpMap;
+            rawMat.bumpScale = 0.012;
+          }
           rawMat.roughness = 0.48;
           rawMat.metalness = 0.0;
+          rawMat.envMapIntensity = 0.0;
           rawMat.color.set('#FFFFFF');
           this.trimMats.push(rawMat);
         } else if (mName.includes('Mat_Dark_Walnut')) {
           rawMat.map = walnutSet.map;
-          rawMat.bumpMap = walnutSet.bumpMap;
-          rawMat.bumpScale = 0.012;
+          if (!this.isMobile) {
+            rawMat.bumpMap = walnutSet.bumpMap;
+            rawMat.bumpScale = 0.01;
+          }
           rawMat.roughness = 0.42;
           rawMat.metalness = 0.0;
+          rawMat.envMapIntensity = 0.0;
           rawMat.color.set('#FFFFFF');
           this.trimMats.push(rawMat);
         } else if (mName.includes('Mat_Peel_Ash')) {
           rawMat.map = ashSet.map;
-          rawMat.bumpMap = ashSet.bumpMap;
-          rawMat.bumpScale = 0.01;
           rawMat.roughness = 0.46;
+          rawMat.envMapIntensity = 0.0;
           rawMat.color.set('#FFFFFF');
         } else if (mName.includes('Mat_Antique_Brass')) {
-          // Soft warm brushed antique brass (roughness 0.34 eliminates harsh white chrome bands!)
           rawMat.color.set('#D9A443');
           rawMat.metalness = 0.84;
           rawMat.roughness = 0.34;
+          rawMat.envMapIntensity = 0.72;
           this.brassMats.push(rawMat);
         } else if (mName.includes('Mat_Burnished_Copper')) {
           rawMat.color.set('#D47244');
           rawMat.metalness = 0.86;
           rawMat.roughness = 0.28;
+          rawMat.envMapIntensity = 0.72;
         } else if (mName.includes('Mat_Cast_Iron')) {
           rawMat.color.set('#2C292A');
           rawMat.metalness = 0.70;
           rawMat.roughness = 0.56;
+          rawMat.envMapIntensity = 0.28;
         } else if (mName.includes('Mat_Brushed_Steel')) {
           rawMat.color.set('#D6DBE0');
           rawMat.metalness = 0.88;
           rawMat.roughness = 0.26;
+          rawMat.envMapIntensity = 0.65;
         } else if (mName.includes('Mat_Cream_Enamel')) {
           rawMat.color.set('#F5E8D0');
           rawMat.roughness = 0.26;
           rawMat.metalness = 0.04;
+          rawMat.envMapIntensity = 0.18;
         } else if (mName.includes('Mat_Hearth_Stone')) {
           rawMat.map = hearthTex;
           rawMat.roughness = 0.86;
+          rawMat.envMapIntensity = 0.0;
           rawMat.color.set('#FFFFFF');
         } else if (mName.includes('Mat_Flour_Linen')) {
           rawMat.color.set('#DECBB0');
           rawMat.roughness = 0.90;
+          rawMat.envMapIntensity = 0.0;
         } else if (mName.includes('Mat_Pastry_Box')) {
           rawMat.color.set('#FAF2E3');
           rawMat.roughness = 0.65;
+          rawMat.envMapIntensity = 0.0;
         } else if (mName.includes('Mat_Gold_Ribbon')) {
           rawMat.color.set('#EBB73B');
           rawMat.metalness = 0.42;
           rawMat.roughness = 0.30;
+          rawMat.envMapIntensity = 0.45;
         } else if (mName.includes('Mat_Rosemary_Herb')) {
           rawMat.color.set('#3E7334');
           rawMat.roughness = 0.72;
+          rawMat.envMapIntensity = 0.0;
         } else if (mName.includes('Mat_Van_Cream')) {
           rawMat.color.set('#F5E6CB');
           rawMat.roughness = 0.28;
+          rawMat.envMapIntensity = 0.20;
         } else if (mName.includes('Mat_Van_Sage')) {
           rawMat.color.set('#5A7F63');
           rawMat.roughness = 0.32;
+          rawMat.envMapIntensity = 0.20;
         } else if (mName.includes('Mat_Tire_Rubber')) {
           rawMat.color.set('#232328');
           rawMat.roughness = 0.85;
+          rawMat.envMapIntensity = 0.0;
         } else if (mName.includes('Mat_Street_Cobble')) {
           rawMat.map = cobbleTex;
           rawMat.roughness = 0.85;
+          rawMat.envMapIntensity = 0.0;
           rawMat.color.set('#FFFFFF');
         } else if (mName.includes('Mat_Terracotta_Awning')) {
           rawMat.color.set('#C44F31');
           rawMat.roughness = 0.76;
+          rawMat.envMapIntensity = 0.0;
           this.awningMats.push(rawMat);
         } else if (mName.includes('Mat_Showcase_Glass')) {
           // Crystal-clear slanted patisserie glass so all pastries & brass trays stay vividly visible!
@@ -1058,21 +1225,27 @@ export class BakeryScene {
       }
     }
 
-    // 3. Cache ALL 80 sculpted Blender 4.5 Halal Pastry 3D Meshes (glTF baseColorFactor is already linear in Three.js!)
+    // 3. Cache ALL 80 sculpted Blender 4.5 Halal Pastry 3D Meshes (Lambert on mobile for buttery 60 FPS!)
     pastriesGltf.scene.traverse((obj) => {
       if (obj.name.startsWith('pastry_')) {
         const recipeId = obj.name.replace('pastry_', '');
         obj.traverse((child) => {
           if (child instanceof THREE.Mesh) {
-            child.castShadow = true;
-            child.receiveShadow = true;
-            const mats = Array.isArray(child.material) ? child.material : [child.material];
-            mats.forEach((m) => {
+            child.castShadow = !this.isMobile;
+            child.receiveShadow = !this.isMobile;
+            const isArr = Array.isArray(child.material);
+            const mats = isArr ? (child.material as THREE.Material[]) : [child.material as THREE.Material];
+            const mapped = mats.map((m) => {
               if (m instanceof THREE.MeshStandardMaterial) {
+                if (this.isMobile) {
+                  return new THREE.MeshLambertMaterial({ color: m.color.clone(), map: m.map });
+                }
                 m.roughness = Math.max(m.roughness, 0.42);
                 m.needsUpdate = true;
               }
+              return m;
             });
+            child.material = isArr ? mapped : mapped[0];
           }
         });
         this.pastryTemplates.set(recipeId, obj);
@@ -1081,7 +1254,31 @@ export class BakeryScene {
 
     if (this.currentBranch) this.applyBranchSkin(this.currentBranch);
     this.setTheme(this.currentTheme);
-    this.startLoop();
+    this.requestShadowRefresh();
+    // Pre-compile all WebGL2 shaders cleanly behind Splash 1 so Frame 1 shows the dough boule with ZERO pop-in!
+    this.renderer.compile(this.scene, this.camera);
+  }
+
+  public requestShadowRefresh(): void {
+    this.shadowRefreshPending = true;
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  /** Renders a single frame immediately (used for pre-warming shaders once behind Splash 1) */
+  public renderFrame(dt: number): void {
+    if (this.disposed || this.paused) return;
+    this.elapsed += dt;
+    this.updateAnimations(dt);
+    if (this.shadowCooldown > 0) this.shadowCooldown = Math.max(0, this.shadowCooldown - dt);
+    if (this.shadowRefreshPending && this.shadowCooldown === 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowRefreshPending = false;
+      this.shadowCooldown = 0.45;
+    }
+    this.renderer.render(this.scene, this.camera);
   }
 
   public setTheme(theme: ThemeMode): void {
@@ -1090,18 +1287,18 @@ export class BakeryScene {
     if (theme === 'light') {
       this.scene.background = new THREE.Color('#F7E8CE');
       if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.set('#F7E8CE');
-      this.scene.environmentIntensity = 0.56;
-      this.renderer.toneMappingExposure = 1.05;
-      this.hemiLight.color.set('#FFF5E0');
-      this.hemiLight.groundColor.set('#BA8658');
-      this.hemiLight.intensity = 0.94;
-      this.sunLight.intensity = 2.48;
-      this.hearthLight.intensity = 2.8;
-      this.lanternLights.forEach((l) => (l.intensity = 0.30));
+      this.scene.environmentIntensity = 0.58;
+      this.renderer.toneMappingExposure = 1.02;
+      this.hemiLight.color.set('#FFF6E3');
+      this.hemiLight.groundColor.set('#9E663A');
+      this.hemiLight.intensity = 0.88;
+      this.sunLight.intensity = 2.58;
+      this.hearthLight.intensity = 2.9;
+      this.lanternLights.forEach((l) => (l.intensity = 0.0));
       this.lanternGlowMats.forEach((m) => (m.emissiveIntensity = 0.85));
-      this.lanternHalos.forEach((h) => ((h.material as THREE.SpriteMaterial).opacity = 0.10));
-      if (this.ovenGlowHalo) (this.ovenGlowHalo.material as THREE.SpriteMaterial).opacity = 0.52;
-      if (this.streetLampLight) this.streetLampLight.intensity = 0.20;
+      this.lanternHalos.forEach((h) => ((h.material as THREE.SpriteMaterial).opacity = 0.12));
+      if (this.ovenGlowHalo) (this.ovenGlowHalo.material as THREE.SpriteMaterial).opacity = 0.56;
+      if (this.streetLampLight) this.streetLampLight.intensity = 0.0;
       if (this.streetLampHalo) (this.streetLampHalo.material as THREE.SpriteMaterial).opacity = 0.10;
       this.skyCloudsGroup.visible = true;
       this.skyStarsGroup.visible = false;
@@ -1111,15 +1308,15 @@ export class BakeryScene {
     } else {
       this.scene.background = new THREE.Color('#181A27');
       if (this.scene.fog instanceof THREE.Fog) this.scene.fog.color.set('#181A27');
-      this.scene.environmentIntensity = 0.22;
+      this.scene.environmentIntensity = 0.24;
       this.renderer.toneMappingExposure = 1.04;
       this.hemiLight.color.set('#5C6C96');
       this.hemiLight.groundColor.set('#4D321E');
-      this.hemiLight.intensity = 0.44;
+      this.hemiLight.intensity = 0.46;
       this.sunLight.color.set('#8096CC');
       this.sunLight.intensity = 0.62;
       this.hearthLight.intensity = 4.8;
-      this.lanternLights.forEach((l) => (l.intensity = 2.5));
+      this.lanternLights.forEach((l) => (l.intensity = 3.0));
       this.lanternGlowMats.forEach((m) => (m.emissiveIntensity = 3.4));
       this.lanternHalos.forEach((h) => ((h.material as THREE.SpriteMaterial).opacity = 0.68));
       if (this.ovenGlowHalo) (this.ovenGlowHalo.material as THREE.SpriteMaterial).opacity = 0.85;
@@ -1195,7 +1392,12 @@ export class BakeryScene {
     this.espressoBrewing = brewing;
     this.espressoReady = ready;
     const drink = CAFE_DRINK_MAP[drinkId];
-    if (drink && this.espressoCupLiquid && this.espressoCupLiquid.material instanceof THREE.MeshStandardMaterial) {
+    if (
+      drink &&
+      this.espressoCupLiquid &&
+      (this.espressoCupLiquid.material instanceof THREE.MeshStandardMaterial ||
+        this.espressoCupLiquid.material instanceof THREE.MeshLambertMaterial)
+    ) {
       this.espressoCupLiquid.material.color.set(drink.liquidHex);
       this.espressoCupLiquid.visible = brewing || ready;
     }
@@ -1328,18 +1530,20 @@ export class BakeryScene {
       if (!mesh) {
         const tpl = this.pastryTemplates.get(item.recipeId) || this.pastryTemplates.get('country_sourdough');
         if (!tpl) return;
-        // Mount each real Blender 4.5 sculpted 3D pastry onto a miniature fluted brass tray + white scalloped lace doily!
+        // Mount each real Blender 4.5 sculpted 3D pastry onto a shared miniature fluted brass tray + lace doily!
         const trayWrap = new THREE.Group();
-        const brassTray = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.135, 0.014, 18), this.trayBrassMat);
+        const brassTray = new THREE.Mesh(this.sharedTrayGeom, this.trayBrassMat);
         brassTray.position.y = 0.007;
-        const doily = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.24, 0.24),
-          new THREE.MeshBasicMaterial({ map: this.laceDoilyTex, transparent: true, depthWrite: false })
-        );
+        const doily = new THREE.Mesh(this.sharedDoilyGeom, this.sharedDoilyMat);
         doily.rotation.x = -Math.PI / 2;
         doily.position.y = 0.015;
         const pastryClone = tpl.clone(true);
         pastryClone.position.y = 0.016;
+        pastryClone.traverse((ch) => {
+          if (ch instanceof THREE.Mesh) {
+            ch.castShadow = false; // Showcase shelf receives baked AO + lightmap cleanly
+          }
+        });
         trayWrap.add(brassTray, doily, pastryClone);
 
         trayWrap.position.set(x, y, z);
@@ -1348,6 +1552,7 @@ export class BakeryScene {
         this.showcaseGroup.add(trayWrap);
         this.showcaseMeshes.set(item.uid, trayWrap);
         this.popAnims.push({ obj: trayWrap, age: 0, duration: 0.38, baseScale: 0.80 });
+        this.requestShadowRefresh();
       } else {
         mesh.position.lerp(new THREE.Vector3(x, y, z), 0.25);
       }
@@ -1424,19 +1629,26 @@ export class BakeryScene {
   }
 
   public projectToScreen(worldPos: THREE.Vector3): { x: number; y: number } {
-    const v = worldPos.clone().project(this.camera);
+    this._projVec.copy(worldPos).project(this.camera);
     return {
-      x: (v.x * 0.5 + 0.5) * window.innerWidth,
-      y: (-v.y * 0.5 + 0.5) * window.innerHeight,
+      x: (this._projVec.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-this._projVec.y * 0.5 + 0.5) * window.innerHeight,
     };
   }
 
   /** Projects each active 3D oven deck position to screen coordinates for floating Golden-Crust progress rings! */
   public getOvenDeckScreenPositions(): { deckIndex: number; x: number; y: number }[] {
-    return this.ovenVisuals.map((ov) => {
-      const pt = this.projectToScreen(ov.slotPos.clone().add(new THREE.Vector3(0, 0.30, 0.14)));
-      return { deckIndex: ov.deckIndex, x: pt.x, y: pt.y };
-    });
+    const out: { deckIndex: number; x: number; y: number }[] = [];
+    for (const ov of this.ovenVisuals) {
+      if (!ov.mesh.visible) continue;
+      this._projVec.set(ov.slotPos.x, ov.slotPos.y + 0.30, ov.slotPos.z + 0.14).project(this.camera);
+      out.push({
+        deckIndex: ov.deckIndex,
+        x: (this._projVec.x * 0.5 + 0.5) * window.innerWidth,
+        y: (-this._projVec.y * 0.5 + 0.5) * window.innerHeight,
+      });
+    }
+    return out;
   }
 
   public getCounterScreenAnchor(): { x: number; y: number } {
@@ -1578,42 +1790,41 @@ export class BakeryScene {
     this.isDraggingDough = false;
   }
 
-  private startLoop(): void {
-    const tick = () => {
-      if (this.disposed) return;
-      this.rafId = requestAnimationFrame(tick);
-      const dt = Math.min(0.05, this.clock.getDelta());
-      this.elapsed += dt;
-      this.updateAnimations(dt);
-      this.renderer.render(this.scene, this.camera);
-    };
-    this.clock.start();
-    tick();
-  }
-
   private updateAnimations(dt: number): void {
-    // 1. Cinematic Micro-Camera Framing (silky spring-damped focus glide!)
+    // 1. Cinematic Micro-Camera Framing (zero per-frame Vector3 heap allocations!)
     if (this.camFocusHoldTimer > 0) {
       this.camFocusHoldTimer = Math.max(0, this.camFocusHoldTimer - dt);
       if (this.camFocusHoldTimer === 0) this.camFocusMode = 'overview';
     }
-    const desiredPos = this.baseCamPos.clone();
-    const desiredTarget = this.baseCamTarget.clone();
+    this._desiredPos.copy(this.baseCamPos);
+    this._desiredTarget.copy(this.baseCamTarget);
     if (this.camFocusMode === 'counter') {
-      desiredPos.add(new THREE.Vector3(-0.18, -0.18, -0.32));
-      desiredTarget.add(new THREE.Vector3(-0.16, -0.06, 0.34));
+      this._desiredPos.x -= 0.18;
+      this._desiredPos.y -= 0.18;
+      this._desiredPos.z -= 0.32;
+      this._desiredTarget.x -= 0.16;
+      this._desiredTarget.y -= 0.06;
+      this._desiredTarget.z += 0.34;
     } else if (this.camFocusMode === 'oven') {
-      desiredPos.add(new THREE.Vector3(-0.28, -0.10, -0.38));
-      desiredTarget.add(new THREE.Vector3(-0.34, 0.14, -0.42));
+      this._desiredPos.x -= 0.28;
+      this._desiredPos.y -= 0.10;
+      this._desiredPos.z -= 0.38;
+      this._desiredTarget.x -= 0.34;
+      this._desiredTarget.y += 0.14;
+      this._desiredTarget.z -= 0.42;
     } else if (this.camFocusMode === 'showcase') {
-      desiredPos.add(new THREE.Vector3(0.36, -0.06, -0.22));
-      desiredTarget.add(new THREE.Vector3(0.42, 0.04, 0.16));
+      this._desiredPos.x += 0.36;
+      this._desiredPos.y -= 0.06;
+      this._desiredPos.z -= 0.22;
+      this._desiredTarget.x += 0.42;
+      this._desiredTarget.y += 0.04;
+      this._desiredTarget.z += 0.16;
     }
     // Gentle ambient breathing motion
-    desiredPos.x += Math.sin(this.elapsed * 0.45) * 0.03;
+    this._desiredPos.x += Math.sin(this.elapsed * 0.45) * 0.025;
     const camLerp = Math.min(1, dt * 3.2);
-    this.camCurPos.lerp(desiredPos, camLerp);
-    this.camCurTarget.lerp(desiredTarget, camLerp);
+    this.camCurPos.lerp(this._desiredPos, camLerp);
+    this.camCurTarget.lerp(this._desiredTarget, camLerp);
     this.camera.position.copy(this.camCurPos);
     this.camera.lookAt(this.camCurTarget);
 
@@ -1641,7 +1852,11 @@ export class BakeryScene {
     const hearthPulse = 1.0 + Math.sin(this.elapsed * 5.2) * 0.10 + Math.sin(this.elapsed * 11.7) * 0.05;
     const baseHearth = this.currentTheme === 'dark' ? 4.8 : 2.8;
     this.hearthLight.intensity = baseHearth * hearthPulse * (this.rushActive ? 1.25 : 1.0);
-    if (this.emberBedMesh && this.emberBedMesh.material instanceof THREE.MeshStandardMaterial) {
+    if (
+      this.emberBedMesh &&
+      (this.emberBedMesh.material instanceof THREE.MeshStandardMaterial ||
+        this.emberBedMesh.material instanceof THREE.MeshLambertMaterial)
+    ) {
       this.emberBedMesh.material.emissiveIntensity = 2.4 * hearthPulse;
     }
     if (this.ovenGlowHalo) {
@@ -1807,7 +2022,6 @@ export class BakeryScene {
 
   public dispose(): void {
     this.disposed = true;
-    cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.onResize);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);

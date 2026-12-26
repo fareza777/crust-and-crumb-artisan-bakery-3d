@@ -54,6 +54,7 @@ export function createDefaultSave(): SaveStateV1 {
     dailyRewardDay: 0,
     lastDailyClaimDate: '',
     onboardingDone: false,
+    onboardingVersion: 0,
     removeAdsPurchased: false,
     rushBoostTokens: 1,
     settings: {
