@@ -6,6 +6,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.widget.RelativeLayout;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -30,8 +31,8 @@ public class MainActivity extends BridgeActivity {
             controller.setAppearanceLightNavigationBars(false);
         }
 
-        // Apply exact native Android 15/16 system bar margins to the root content container so
-        // Splash 1, Splash 2, Onboarding, HUD, and AdMob Banner NEVER overlap status bar or nav bar!
+        // Apply exact native Android 15/16 system bar padding to root content container so
+        // Splash 1, Splash 2, HUD, and AdMob Banner NEVER overlap status bar or Android nav bar!
         View contentView = findViewById(android.R.id.content);
         if (contentView != null) {
             contentView.setBackgroundColor(Color.parseColor("#F6ECDB"));
@@ -43,6 +44,30 @@ public class MainActivity extends BridgeActivity {
                 return WindowInsetsCompat.CONSUMED;
             });
             ViewCompat.requestApplyInsets(contentView);
+
+            // Prevent @capacitor-community/admob Android 15+ BannerExecutor from DOUBLE-APPLYING
+            // bottomInset on top of contentView's already-safe bottom padding (which floated the
+            // banner 47dp too high over the bottom wooden dock icons!).
+            if (contentView instanceof ViewGroup && ((ViewGroup) contentView).getChildCount() > 0) {
+                View firstChild = ((ViewGroup) contentView).getChildAt(0);
+                if (firstChild instanceof ViewGroup) {
+                    ViewGroup coordinator = (ViewGroup) firstChild;
+                    coordinator.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+                        @Override
+                        public void onChildViewAdded(View parent, View child) {
+                            if (child instanceof RelativeLayout) {
+                                clampAdBannerMargin(child);
+                                child.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> clampAdBannerMargin(v));
+                            }
+                        }
+
+                        @Override
+                        public void onChildViewRemoved(View parent, View child) {
+                            // no-op
+                        }
+                    });
+                }
+            }
         }
 
         // Ensure smooth hardware-accelerated WebGL2 & silent F7 splash video autoplay
@@ -58,6 +83,17 @@ public class MainActivity extends BridgeActivity {
                 lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
                 lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
                 webView.setLayoutParams(lp);
+            }
+        }
+    }
+
+    private void clampAdBannerMargin(View adContainer) {
+        ViewGroup.LayoutParams rawLp = adContainer.getLayoutParams();
+        if (rawLp instanceof ViewGroup.MarginLayoutParams) {
+            ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) rawLp;
+            if (mlp.bottomMargin != 0) {
+                mlp.bottomMargin = 0;
+                adContainer.post(() -> adContainer.setLayoutParams(mlp));
             }
         }
     }

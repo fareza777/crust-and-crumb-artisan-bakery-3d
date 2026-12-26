@@ -1,8 +1,10 @@
 import { Capacitor } from '@capacitor/core';
 import {
   AdMob,
+  BannerAdPluginEvents,
   BannerAdPosition,
   BannerAdSize,
+  type AdMobBannerSize,
   type AdOptions,
   type BannerAdOptions,
   type RewardAdOptions,
@@ -39,6 +41,7 @@ class AdMobService {
   private bannerVisible = false;
   private removeAds = false;
   private lastInterstitialAt = 0;
+  private measuredBannerHeightPx = 64;
 
   public async init(removeAdsPurchased: boolean, showBannerImmediately = false): Promise<void> {
     this.removeAds = removeAdsPurchased;
@@ -52,6 +55,16 @@ class AdMobService {
     try {
       await AdMob.initialize({
         initializeForTesting: !AD_CONFIG.USE_PRODUCTION_ADS,
+      });
+      await AdMob.addListener(BannerAdPluginEvents.SizeChanged, (info: AdMobBannerSize) => {
+        if (info && info.height > 0) {
+          this.measuredBannerHeightPx = Math.max(60, Math.ceil(info.height) + 4);
+          if (!this.removeAds && this.bannerVisible) {
+            document.documentElement.style.setProperty('--banner-height', `${this.measuredBannerHeightPx}px`);
+          }
+        } else if (info && info.height === 0 && !this.bannerVisible) {
+          document.documentElement.style.setProperty('--banner-height', '0px');
+        }
       });
       this.initialized = true;
       if (!this.removeAds && showBannerImmediately) {
@@ -75,13 +88,13 @@ class AdMobService {
   private updateBannerSlotDom(): void {
     const slot = document.getElementById('ad-banner-slot');
     if (!slot) return;
-    if (this.removeAds) {
-      slot.classList.add('ads-removed');
+    if (this.removeAds || !this.bannerVisible) {
+      if (this.removeAds) slot.classList.add('ads-removed');
       slot.innerHTML = '';
-      document.documentElement.style.setProperty('--banner-height', '0px');
+      document.documentElement.style.setProperty('--banner-height', this.removeAds ? '0px' : '0px');
     } else {
       slot.classList.remove('ads-removed');
-      document.documentElement.style.setProperty('--banner-height', '68px');
+      document.documentElement.style.setProperty('--banner-height', `${this.measuredBannerHeightPx}px`);
       if (!Capacitor.isNativePlatform()) {
         slot.innerHTML = `<div class="ad-slot-placeholder"><span>AdMob Adaptive Banner · Clears Android Navigation Bar</span></div>`;
       } else {
@@ -91,10 +104,10 @@ class AdMobService {
   }
 
   public async showSafeBanner(): Promise<void> {
-    if (this.removeAds || this.bannerVisible) return;
+    if (this.removeAds) return;
+    this.bannerVisible = true;
     this.updateBannerSlotDom();
     if (!Capacitor.isNativePlatform()) {
-      this.bannerVisible = true;
       return;
     }
     try {
@@ -106,7 +119,6 @@ class AdMobService {
         isTesting: !AD_CONFIG.USE_PRODUCTION_ADS,
       };
       await AdMob.showBanner(options);
-      this.bannerVisible = true;
     } catch {
       // Keep UI clean if offline
     }
@@ -114,6 +126,7 @@ class AdMobService {
 
   public async hideBanner(): Promise<void> {
     this.bannerVisible = false;
+    this.updateBannerSlotDom();
     if (!Capacitor.isNativePlatform()) return;
     try {
       await AdMob.hideBanner();
