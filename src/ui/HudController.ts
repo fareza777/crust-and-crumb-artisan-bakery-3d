@@ -76,6 +76,7 @@ export class HudController {
   private dialStatusEl: HTMLElement | null = null;
   private shapeFillEl: HTMLElement | null = null;
   private rushMiniFillEl: HTMLElement | null = null;
+  private ctaBtnEl: HTMLButtonElement | null = null;
 
   constructor(
     hudRoot: HTMLElement,
@@ -167,7 +168,7 @@ export class HudController {
       x = window.innerWidth * 0.5;
       y = Math.max(125, Math.min(window.innerHeight - 195, screenPos.y));
     } else if (c.anchor === 'top') {
-      y = 216;
+      y = 148;
     }
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
@@ -216,8 +217,16 @@ export class HudController {
           this.dialStatusEl.textContent = 'CLEAR CHAR!';
         } else if (inSweet) {
           this.dialStatusEl.textContent = 'PULL GOLDEN!';
+        } else if ((primary.arrivingTimer || 0) > 0) {
+          this.dialStatusEl.textContent = 'LOADING...';
         } else {
           this.dialStatusEl.textContent = `RISING ${Math.min(99, Math.round(primary.progress * 100))}%`;
+        }
+        if (this.ctaBtnEl && this.ctaBtnEl.dataset.cta === 'wait_oven') {
+          this.ctaBtnEl.textContent =
+            (primary.arrivingTimer || 0) > 0
+              ? 'Loading...'
+              : `Baking ${Math.min(99, Math.round(primary.progress * 100))}%`;
         }
       }
     }
@@ -305,12 +314,14 @@ export class HudController {
         ? `${Math.round(this.game.drinkBrewProgress * 100)}%...`
         : t(lang, 'brewDrink');
 
-    // Smart primary action button on foreground bar using Tier-Specific Craft Verb!
+    // Smart primary action button on foreground bar matching the EXACT physical 3D baking stage!
     const inTut = this.game.isHandsOnTutorialActive();
     const isId = lang === 'id';
+    const isArriving = this.game.isAnyDeckArriving();
+    const waitingFirstServe = this.game.isWaitingForFirstServe();
     let ctaLabel = gesture.ctaIdle;
     let ctaAction = 'shape';
-    let ctaTone: 'normal' | 'gold' | 'serve' | 'warn' = 'normal';
+    let ctaTone: 'normal' | 'gold' | 'serve' | 'warn' | 'wait' = 'normal';
     const anyInSweet = this.game.ovenDecks
       .slice(0, activeDecks)
       .some((d) => d.state === 'baking' && d.progress >= d.sweetStart && d.progress <= d.sweetEnd);
@@ -324,27 +335,36 @@ export class HudController {
       ctaLabel = isId ? 'Bersihkan' : 'Clear Oven';
       ctaAction = 'pull';
       ctaTone = 'warn';
-    } else if (this.game.doughShapeProgress >= 0.95 && this.game.findFirstEmptyDeck() !== -1) {
-      ctaLabel = isId ? 'Masuk Oven' : 'Slide In Oven';
-      ctaAction = 'slide';
-      ctaTone = 'gold';
     } else if (this.game.showcase.length > 0 && this.game.orders.length > 0) {
       ctaLabel = isId ? 'Bungkus!' : 'Wrap & Serve';
       ctaAction = 'serve';
       ctaTone = 'serve';
+    } else if (isArriving || (waitingFirstServe && busyCount > 0)) {
+      const pDeck = this.game.ovenDecks.slice(0, activeDecks).find((d) => d.state === 'baking');
+      ctaLabel = isArriving
+        ? isId
+          ? 'Masuk Oven...'
+          : 'Loading...'
+        : `${isId ? 'Panggang' : 'Baking'} ${Math.min(99, Math.round((pDeck?.progress || 0) * 100))}%`;
+      ctaAction = 'wait_oven';
+      ctaTone = 'wait';
+    } else if (this.game.doughShapeProgress >= 0.95 && this.game.findFirstEmptyDeck() !== -1) {
+      ctaLabel = isId ? 'Masuk Oven' : 'Slide In Oven';
+      ctaAction = 'slide';
+      ctaTone = 'gold';
     } else {
       ctaLabel = this.game.doughShapeProgress > 0.05 ? gesture.ctaActive : gesture.ctaIdle;
       ctaAction = 'shape';
       ctaTone = inTut ? 'gold' : 'normal';
     }
 
-    // Current live 4-step bakery flow state (1=Shape, 2=Bake, 3=Pull Gold, 4=Serve)
+    // Current live 4-step bakery flow state (1=Shape, 2=Into Oven, 3=Bake & Pull Gold, 4=Serve)
     const activeStep: 1 | 2 | 3 | 4 =
       this.game.showcase.length > 0 && this.game.orders.length > 0
         ? 4
-        : anyInSweet || busyCount > 0
+        : anyInSweet || (busyCount > 0 && !isArriving)
           ? 3
-          : this.game.doughShapeProgress >= 0.95
+          : this.game.doughShapeProgress >= 0.95 || isArriving
             ? 2
             : 1;
 
@@ -352,28 +372,32 @@ export class HudController {
     const bannerSlot = document.getElementById('ad-banner-slot');
     if (bannerSlot) bannerSlot.style.display = inTut ? 'none' : '';
 
-    // Hands-On Live 4-Step Visual Coach Strip (ZERO walls of text, touches pass straight through!)
-    const stepLabels = isId ? ['Bentuk', 'Oven', 'Tarik', 'Sajikan'] : ['Shape', 'Bake', 'Pull Gold', 'Serve'];
+    // Hands-On Live 4-Step Visual Coach Strip (ZERO walls of text, 1-to-1 synced with 3D transfers!)
+    const stepLabels = isId ? ['Bentuk', 'Masuk Oven', 'Tarik Emas', 'Bungkus'] : ['Shape', 'Into Oven', 'Pull Gold', 'Box & Serve'];
     const tutPrompt =
       activeStep === 1
         ? isId
           ? 'USAP ADONAN DI MARMER ↗'
           : 'SWIPE DOUGH ON MARBLE ↗'
         : activeStep === 2
-          ? isId
-            ? 'KETUK "MASUK OVEN" 🔥'
-            : 'TAP "SLIDE IN OVEN" 🔥'
+          ? isArriving
+            ? isId
+              ? 'SEKOP MEMBAWA KE OVEN 🔥'
+              : 'PEEL SLIDING INTO OVEN 🔥'
+            : isId
+              ? 'GESER ATAS / KETUK MASUK OVEN 🔥'
+              : 'FLICK UP OR TAP "SLIDE IN OVEN" 🔥'
           : activeStep === 3
             ? anyInSweet
               ? isId
-                ? 'KETUK "TARIK EMAS!" SEKARANG ✨'
-                : 'TAP "PULL GOLDEN!" NOW ✨'
+                ? 'MATANG EMAS! KETUK "TARIK EMAS!" ✨'
+                : 'GOLDEN! TAP "PULL GOLDEN!" ✨'
               : isId
-                ? 'MEMANGGANG... TUNGGU ZONA EMAS ⏱'
-                : 'BAKING... WAIT FOR GOLD ZONE ⏱'
+                ? 'LIHAT ROTI MENGEMBANG DI OVEN ⏱'
+                : 'WATCH LOAF RISE IN BRICK OVEN ⏱'
             : isId
-              ? 'KETUK TIKET PESANAN DI ATAS 🎁'
-              : 'TAP ORDER TRAY TO SERVE 🎁';
+              ? 'KETUK ROTI DI ETALASE / TIKET 🎁'
+              : 'TAP SHOWCASE LOAF OR ORDER 🎁';
 
     const tutBannerHtml = inTut
       ? `
@@ -586,7 +610,7 @@ export class HudController {
               </div>
             </div>
           </button>
-          <button class="craft-btn-pri cta-${ctaTone}" data-cta="${ctaAction}">${ctaLabel}</button>
+          <button class="craft-btn-pri cta-${ctaTone}" id="hud-main-cta" data-cta="${ctaAction}" ${ctaAction === 'wait_oven' ? 'disabled' : ''}>${ctaLabel}</button>
         </div>
 
         ${
@@ -626,6 +650,7 @@ export class HudController {
     this.dialStatusEl = this.hudRoot.querySelector('#hud-oven-status');
     this.shapeFillEl = this.hudRoot.querySelector('#hud-shape-fill');
     this.rushMiniFillEl = this.hudRoot.querySelector('#hud-rush-fill');
+    this.ctaBtnEl = this.hudRoot.querySelector('#hud-main-cta');
 
     this.wireHudListeners();
     this.updateLiveGauges();
@@ -718,6 +743,7 @@ export class HudController {
       if (act === 'pull') this.game.pullFromOven(-1);
       else if (act === 'slide') this.game.slideDoughIntoOven();
       else if (act === 'serve') this.game.dispatchOrder();
+      else if (act === 'wait_oven') return;
       else this.game.onDoughDrag(0.38);
     });
   }

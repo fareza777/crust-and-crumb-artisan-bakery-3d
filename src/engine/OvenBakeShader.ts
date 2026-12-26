@@ -138,29 +138,29 @@ export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7
         float grain = fastDoughGrain(vLocalPos);
         float fresnel = pow(1.0 - clamp(abs(vViewNorm.z), 0.0, 1.0), 2.2);
 
-        // Rich Artisan Wheat-Cream Raw Dough -> Warm Honey -> Deep Caramelized Golden Crust
-        vec3 colRawBase = vec3(0.74, 0.59, 0.41);
-        vec3 colRawTop  = vec3(0.92, 0.82, 0.64);
+        // Rich Artisan Wheat-Cream Raw Dough -> Warm Toasted Honey -> Deep Caramelized Golden-Brown Crust!
+        vec3 colRawBase = vec3(0.76, 0.62, 0.44);
+        vec3 colRawTop  = vec3(0.93, 0.85, 0.69);
         vec3 colRaw = mix(colRawBase, colRawTop, 0.25 + 0.75 * domeH) * (0.94 + grain * 0.12);
-        vec3 colHoney = vec3(0.86, 0.57, 0.24);
-        vec3 colGolden = mix(vec3(0.70, 0.35, 0.11), uCrustTint, 0.56);
-        vec3 colCharred = vec3(0.11, 0.06, 0.03);
+        vec3 colHoney = vec3(0.68, 0.34, 0.09);
+        vec3 colGolden = mix(vec3(0.42, 0.17, 0.035), uCrustTint * 0.62, 0.48);
+        vec3 colCharred = vec3(0.09, 0.045, 0.02);
 
-        float crownHeat = clamp(uBakeProgress * (0.76 + 0.34 * domeH + (grain - 0.5) * 0.16), 0.0, 1.5);
+        float crownHeat = clamp(uBakeProgress * (0.86 + 0.32 * domeH + (grain - 0.5) * 0.16), 0.0, 1.5);
 
-        vec3 crustCol = mix(colRaw, colHoney, smoothstep(0.08, 0.55, crownHeat));
-        crustCol = mix(crustCol, colGolden, smoothstep(0.50, 0.96, crownHeat));
+        vec3 crustCol = mix(colRaw, colHoney, smoothstep(0.08, 0.48, crownHeat));
+        crustCol = mix(crustCol, colGolden, smoothstep(0.46, 0.88, crownHeat));
         crustCol = mix(crustCol, colCharred, smoothstep(1.06, 1.38, crownHeat));
 
-        // Crisp warm crease shadow inside finger-scored slashes
-        vec3 rawCreaseShadow = mix(vec3(0.48, 0.34, 0.21), uAccentTint, 0.34);
-        vec3 innerCrumb = mix(rawCreaseShadow, vec3(0.94, 0.68, 0.29), smoothstep(0.28, 0.95, uBakeProgress));
-        crustCol = mix(crustCol, innerCrumb, smoothstep(0.08, 0.56, slashMask));
+        // Crisp warm crease shadow inside finger-scored slashes -> warm golden crumb ear when baked!
+        vec3 rawCreaseShadow = mix(vec3(0.46, 0.32, 0.19), uAccentTint, 0.30);
+        vec3 innerCrumb = mix(rawCreaseShadow, vec3(0.86, 0.56, 0.18), smoothstep(0.28, 0.88, uBakeProgress));
+        crustCol = mix(crustCol, innerCrumb, smoothstep(0.08, 0.54, slashMask));
 
-        // Subtle sunlit flour-dusted shoulders & soft warm rim bounce
-        float flourMask = flourShoulder * smoothstep(0.42, 0.82, grain) * (1.0 - smoothstep(1.06, 1.30, uBakeProgress));
-        crustCol = mix(crustCol, vec3(0.98, 0.95, 0.87), flourMask * 0.36);
-        crustCol += vec3(0.12, 0.08, 0.03) * fresnel * (1.0 - smoothstep(1.05, 1.35, uBakeProgress));
+        // Subtle sunlit flour-dusted shoulders & warm crust edge rim
+        float flourMask = flourShoulder * smoothstep(0.48, 0.85, grain) * (1.0 - smoothstep(0.78, 1.20, uBakeProgress));
+        crustCol = mix(crustCol, vec3(0.95, 0.90, 0.79), flourMask * 0.28);
+        crustCol += vec3(0.06, 0.035, 0.01) * fresnel * (1.0 - smoothstep(1.05, 1.35, uBakeProgress));
 
         diffuseColor.rgb = crustCol;
         `
@@ -175,8 +175,8 @@ export function createLiveDoughMaterial(crustHex = '#C47433', accentHex = '#F5E7
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        float rimGlow = uOvenHeat * (0.35 + 0.65 * (1.0 - vDoughMeta.r)) * 0.26;
-        totalEmissiveRadiance += vec3(1.0, 0.44, 0.10) * rimGlow;
+        float rimGlow = uOvenHeat * (0.25 + 0.75 * (1.0 - vDoughMeta.r)) * 0.08;
+        totalEmissiveRadiance += vec3(0.95, 0.38, 0.06) * rimGlow;
         `
       );
   };
@@ -331,7 +331,7 @@ export function createWarmBakeryEnvironment(renderer: THREE.WebGLRenderer): THRE
   return envTex;
 }
 
-/** Soft circular artisanal flour ring + grounded contact AO shadow decal beneath marble slab dough */
+/** Soft circular artisanal white flour dusting ring (ZERO dark blotch when dough leaves marble!) */
 export function createFlourRingDecalTexture(): THREE.CanvasTexture {
   const size = 256;
   const c = document.createElement('canvas');
@@ -341,32 +341,44 @@ export function createFlourRingDecalTexture(): THREE.CanvasTexture {
   const cx = size / 2;
   const cy = size / 2;
 
-  const flour = ctx.createRadialGradient(cx, cy, 42, cx, cy, 118);
-  flour.addColorStop(0.0, 'rgba(255, 252, 244, 0.0)');
-  flour.addColorStop(0.45, 'rgba(255, 251, 240, 0.72)');
-  flour.addColorStop(0.76, 'rgba(255, 249, 236, 0.35)');
+  const flour = ctx.createRadialGradient(cx, cy, 34, cx, cy, 118);
+  flour.addColorStop(0.0, 'rgba(255, 252, 244, 0.06)');
+  flour.addColorStop(0.45, 'rgba(255, 251, 240, 0.62)');
+  flour.addColorStop(0.76, 'rgba(255, 249, 236, 0.28)');
   flour.addColorStop(1.0, 'rgba(255, 249, 236, 0.0)');
   ctx.fillStyle = flour;
   ctx.fillRect(0, 0, size, size);
 
   for (let i = 0; i < 140; i++) {
     const ang = (i * 2.39996) % (Math.PI * 2);
-    const rad = 46 + ((i * 37) % 68);
-    ctx.fillStyle = `rgba(255, 252, 245, ${0.25 + (i % 4) * 0.14})`;
+    const rad = 42 + ((i * 37) % 70);
+    ctx.fillStyle = `rgba(255, 252, 245, ${0.22 + (i % 4) * 0.13})`;
     ctx.beginPath();
     ctx.arc(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad, 1.2 + (i % 3), 0, Math.PI * 2);
     ctx.fill();
   }
 
-  const ao = ctx.createRadialGradient(cx, cy, 10, cx, cy, 68);
-  ao.addColorStop(0.0, 'rgba(54, 28, 12, 0.56)');
-  ao.addColorStop(0.58, 'rgba(54, 28, 12, 0.24)');
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Soft grounded contact AO shadow disc shown ONLY while dough is resting on the marble slab! */
+export function createDoughShadowDecalTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const half = size / 2;
+  const ao = ctx.createRadialGradient(half, half, 8, half, half, 54);
+  ao.addColorStop(0.0, 'rgba(54, 28, 12, 0.44)');
+  ao.addColorStop(0.58, 'rgba(54, 28, 12, 0.18)');
   ao.addColorStop(1.0, 'rgba(54, 28, 12, 0.0)');
   ctx.fillStyle = ao;
   ctx.beginPath();
-  ctx.arc(cx, cy, 68, 0, Math.PI * 2);
+  ctx.arc(half, half, 54, 0, Math.PI * 2);
   ctx.fill();
-
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;

@@ -1953,6 +1953,11 @@ html[data-theme='dark'] .counter-action-strip {
   box-shadow: 0 0 14px rgba(98, 216, 108, 0.85);
 }
 
+.craft-btn-pri.cta-wait {
+  opacity: 0.78;
+  filter: saturate(0.75);
+}
+
 @keyframes ctaPop {
   from { transform: scale(1.0); }
   to   { transform: scale(1.055); }

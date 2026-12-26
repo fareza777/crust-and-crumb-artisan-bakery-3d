@@ -22,7 +22,7 @@ async function bootstrap(): Promise<void> {
       if (hud) hud.renderHud();
       if (scene && game.save) {
         scene.syncUpgrades(game.save.upgrades);
-        scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, true);
+        scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, game.isWaitingForFirstServe());
         scene.syncOvenDecks(game.ovenDecks);
         scene.syncShowcase(game.showcase);
         scene.setRushMode(game.rushSecondsLeft > 0);
@@ -45,14 +45,14 @@ async function bootstrap(): Promise<void> {
     onDaySummary: (report) => {
       hud?.showDaySummaryModal(report);
     },
-    onPeelAction: (dir, glazed) => {
-      scene?.playPeelSlide(dir, glazed);
+    onPeelAction: (payload) => {
+      scene?.playPeelTransfer(payload);
     },
     onSteamBurst: () => {
       scene?.triggerOvenSteamBurst();
     },
-    onOrderDispatched: (recipeId, isVan, vanDeparting) => {
-      scene?.triggerOrderBoxWrap(recipeId, isVan, vanDeparting);
+    onOrderDispatched: (recipeId, servedUid, isVan, vanDeparting) => {
+      scene?.triggerOrderBoxWrap(recipeId, servedUid, isVan, vanDeparting);
       // Completing the first live served loaf finishes the hands-on 4-step tutorial cleanly!
       if (game.isHandsOnTutorialActive()) {
         game.completeOnboarding();
@@ -136,7 +136,7 @@ async function bootstrap(): Promise<void> {
     scene.applyBranchSkin(game.getCurrentBranch());
     scene.applyWorkshopDecor(game.save.decor);
     scene.setTheme(game.save.settings.theme);
-    scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, true);
+    scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, game.isWaitingForFirstServe());
     scene.syncOvenDecks(game.ovenDecks);
     scene.syncShowcase(game.showcase);
     scene.syncCafeBarState(game.save.activeDrinkId, game.drinkBrewing, Boolean(game.readyDrinkId));
@@ -202,18 +202,27 @@ async function bootstrap(): Promise<void> {
 
     game.update(dt);
     const activeDecks = game.getActiveDeckCount();
-    const anySweet = game.ovenDecks
-      .slice(0, activeDecks)
-      .some((d) => d.state === 'baking' && d.progress >= d.sweetStart && d.progress <= d.sweetEnd);
-    scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, true);
+    const busyDecks = game.ovenDecks.slice(0, activeDecks).filter((d) => d.state !== 'empty');
+    const anySweet = busyDecks.some((d) => d.state === 'baking' && d.progress >= d.sweetStart && d.progress <= d.sweetEnd);
+    const activeStage: 1 | 2 | 3 | 4 =
+      game.showcase.length > 0 && game.orders.length > 0
+        ? 4
+        : anySweet || (busyDecks.length > 0 && !game.isAnyDeckArriving())
+          ? 3
+          : game.doughShapeProgress >= 0.95 || game.isAnyDeckArriving()
+            ? 2
+            : 1;
+    scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, game.isWaitingForFirstServe());
     scene.syncOvenDecks(game.ovenDecks);
+    scene.syncShowcase(game.showcase);
     scene.syncCafeBarState(game.save.activeDrinkId, game.drinkBrewing, Boolean(game.readyDrinkId));
     scene.setRushMode(game.rushSecondsLeft > 0);
     scene.setOvenSweetGlow(anySweet);
+    scene.setActiveGuideStage(activeStage);
     scene.setVanPresent(game.hasVanOrder());
     scene.renderFrame(dt);
 
-    const anyBusyDeck = game.ovenDecks.some((d) => d.state !== 'empty');
+    const anyBusyDeck = busyDecks.length > 0;
     hud.updateLiveGauges(anyBusyDeck ? scene.getOvenDeckScreenPositions() : undefined);
   };
   requestAnimationFrame(unifiedLoop);

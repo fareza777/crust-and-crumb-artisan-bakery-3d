@@ -105,6 +105,7 @@ export interface OvenDeckState {
   deckIndex: number;
   recipeId: string | null;
   progress: number; // 0.0 -> 1.45 (Sweet spot centered around 0.88..1.06)
+  arrivingTimer?: number; // Holds bake start while wooden peel physically carries dough into brick hearth
   scoreQuality: number; // 0..1 from 1-finger dough shaping/scoring
   bakeDuration: number;
   state: 'empty' | 'baking' | 'burned';

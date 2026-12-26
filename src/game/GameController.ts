@@ -51,14 +51,25 @@ export interface DaySummaryReport {
   perfectStreak: number;
 }
 
+export interface PeelActionPayload {
+  dir: 'push' | 'pull';
+  deckIndex: number;
+  recipeId: string;
+  scoreQuality?: number;
+  showcaseUid?: string;
+  showcaseSlotIndex?: number;
+  glazed?: boolean;
+  burned?: boolean;
+}
+
 export interface GameUiCallbacks {
   onStateChanged: () => void;
   onFloatingCallout: (callout: FloatingCallout) => void;
   onOfflineEarnings: (report: OfflineEarningsReport) => void;
   onDaySummary: (report: DaySummaryReport) => void;
-  onPeelAction: (dir: 'push' | 'pull', glazed?: boolean) => void;
+  onPeelAction: (payload: PeelActionPayload) => void;
   onSteamBurst: () => void;
-  onOrderDispatched: (recipeId: string, isVan: boolean, vanDeparting: boolean) => void;
+  onOrderDispatched: (recipeId: string, servedUid: string, isVan: boolean, vanDeparting: boolean) => void;
   onBranchChanged: (branch: BranchDef) => void;
   onThemeChanged: (theme: ThemeMode) => void;
   onDecorChanged: (decor: DecorSelection) => void;
@@ -288,9 +299,24 @@ export class GameController {
     this.cb.onStateChanged();
   }
 
+  public isWaitingForFirstServe(): boolean {
+    if (!this.isHandsOnTutorialActive()) return false;
+    const activeDecks = this.getActiveDeckCount();
+    const anyOvenBusy = this.ovenDecks.slice(0, activeDecks).some((d) => d.state !== 'empty');
+    return anyOvenBusy || this.showcase.length > 0;
+  }
+
+  public isAnyDeckArriving(): boolean {
+    const activeDecks = this.getActiveDeckCount();
+    return this.ovenDecks.slice(0, activeDecks).some((d) => d.state === 'baking' && (d.arrivingTimer || 0) > 0);
+  }
+
   // ==================== CORE 1-FINGER TIER-SPECIFIC CRAFT LOOP ====================
 
   public onDoughDrag(delta: number, dragVec?: { dx: number; dy: number }): void {
+    if (this.isWaitingForFirstServe()) {
+      return;
+    }
     if (this.doughShapeProgress >= 1.0) return;
 
     const gesture = getCraftGestureForRecipe(this.save.activeRecipeId);
@@ -382,6 +408,7 @@ export class GameController {
     const deck = this.ovenDecks[deckIdx];
     deck.recipeId = recipe.id;
     deck.progress = 0.0;
+    deck.arrivingTimer = 0.66; // Bake begins the exact moment wooden peel sets dough onto brick hearth
     deck.scoreQuality = scoreQ;
     deck.bakeDuration = Math.max(2.4, recipe.bakeSeconds / heatSpeed);
     deck.sweetStart = Math.max(0.68, 0.84 - prooferWiden);
@@ -404,7 +431,12 @@ export class GameController {
 
     asmrAudio.playPeelSlide();
     triggerHaptic(this.save.settings.hapticsEnabled, 'medium');
-    this.cb.onPeelAction('push');
+    this.cb.onPeelAction({
+      dir: 'push',
+      deckIndex: deckIdx,
+      recipeId: recipe.id,
+      scoreQuality: scoreQ,
+    });
     this.cb.onStateChanged();
     return true;
   }
@@ -568,21 +600,30 @@ export class GameController {
     const recipe = RECIPE_MAP[target.recipeId] || RECIPES[0];
 
     if (target.state === 'burned' || target.progress > target.sweetEnd + 0.14) {
+      const burnedDeckIdx = target.deckIndex;
+      const burnedRecipeId = target.recipeId;
       target.state = 'empty';
       target.recipeId = null;
       target.progress = 0;
+      target.arrivingTimer = 0;
       target.steamed = false;
       this.comboCount = 0;
       this.rushMeter = Math.max(0, this.rushMeter - 35);
       asmrAudio.playBurnSizzle();
       triggerHaptic(this.save.settings.hapticsEnabled, 'heavy');
       this.emitCallout('CHARRED!', 'Combo Reset · Pull in Gold Zone', 'warn', 'oven');
-      this.cb.onPeelAction('pull', false);
+      this.cb.onPeelAction({
+        dir: 'pull',
+        deckIndex: burnedDeckIdx,
+        recipeId: burnedRecipeId,
+        glazed: false,
+        burned: true,
+      });
       this.cb.onStateChanged();
       return;
     }
 
-    if (target.progress < 0.48) {
+    if ((target.arrivingTimer || 0) > 0 || target.progress < 0.48) {
       this.emitCallout('STILL RISING!', 'Wait for Golden-Crust Zone', 'warn', 'oven');
       return;
     }
@@ -627,15 +668,19 @@ export class GameController {
         rushMult
     );
 
+    const pulledDeckIdx = target.deckIndex;
     const pulledRecipeId = recipe.id;
     target.state = 'empty';
     target.recipeId = null;
     target.progress = 0;
+    target.arrivingTimer = 0;
     target.steamed = false;
     target.proofed = false;
 
+    const newShowcaseUid = `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newSlotIdx = this.showcase.length;
     this.showcase.push({
-      uid: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      uid: newShowcaseUid,
       recipeId: pulledRecipeId,
       quality: isPerfect ? 'perfect' : 'good',
       value,
@@ -681,7 +726,15 @@ export class GameController {
     }
 
     this.advanceContracts(pulledRecipeId, isPerfect);
-    this.cb.onPeelAction('pull', isGlazed || isPerfect || wasSteamed);
+    this.cb.onPeelAction({
+      dir: 'pull',
+      deckIndex: pulledDeckIdx,
+      recipeId: pulledRecipeId,
+      showcaseUid: newShowcaseUid,
+      showcaseSlotIndex: newSlotIdx,
+      glazed: isGlazed || isPerfect || wasSteamed,
+      burned: false,
+    });
     this.requestSave();
     this.cb.onStateChanged();
   }
@@ -727,7 +780,7 @@ export class GameController {
       asmrAudio.playPaperWrap();
       asmrAudio.playBoxSnap();
       asmrAudio.playCashDrawer();
-      this.cb.onOrderDispatched(item.recipeId, false, false);
+      this.cb.onOrderDispatched(item.recipeId, item.uid, false, false);
       this.cb.onDayProgressChanged(this.getDayWaveInfo().progress01);
       this.emitCallout(`+${formatCoins(item.value)}`, 'Counter Box Wrapped!', 'coin', 'showcase');
       this.checkDayEnd();
@@ -776,7 +829,7 @@ export class GameController {
         this.rushMeter = Math.min(100, this.rushMeter + 12);
       }
       asmrAudio.playCashDrawer();
-      this.cb.onOrderDispatched(item.recipeId, order.isVanOrder || Boolean(order.isHamper), order.isVanOrder || Boolean(order.isHamper));
+      this.cb.onOrderDispatched(item.recipeId, item.uid, order.isVanOrder || Boolean(order.isHamper), order.isVanOrder || Boolean(order.isHamper));
       this.cb.onDayProgressChanged(this.getDayWaveInfo().progress01);
       const subLabel = order.isHamper
         ? 'VIP 3-in-1 Hamper (2.5x!)'
@@ -790,7 +843,7 @@ export class GameController {
       this.emitCallout(`+${formatCoins(earned)}`, subLabel, cafePaired || order.isHamper || isPairingBonus ? 'perfect' : 'coin', 'showcase');
       this.checkDayEnd();
     } else {
-      this.cb.onOrderDispatched(item.recipeId, order.isVanOrder, false);
+      this.cb.onOrderDispatched(item.recipeId, item.uid, order.isVanOrder, false);
       this.emitCallout(
         `+${formatCoins(earned)}`,
         `${order.delivered}/${order.quantity} ${order.isHamper ? 'Hamper Packed' : `Boxed for ${order.label}`}`,
@@ -846,6 +899,11 @@ export class GameController {
     for (let i = 0; i < activeDecks; i++) {
       const deck = this.ovenDecks[i];
       if (deck.state !== 'baking') continue;
+      if ((deck.arrivingTimer || 0) > 0) {
+        deck.arrivingTimer = Math.max(0, (deck.arrivingTimer || 0) - dt);
+        if (deck.arrivingTimer === 0) dirty = true;
+        continue;
+      }
       const prevInSweet = deck.progress >= deck.sweetStart && deck.progress <= deck.sweetEnd;
       deck.progress += dt / deck.bakeDuration;
       const nowInSweet = deck.progress >= deck.sweetStart && deck.progress <= deck.sweetEnd;
@@ -904,7 +962,7 @@ export class GameController {
     }
 
     // Clockwork Brass Dough Press pure mechanical auto-shaping
-    if (this.save.upgrades.clockwork_press >= 1 && this.doughShapeProgress < 1.0) {
+    if (this.save.upgrades.clockwork_press >= 1 && this.doughShapeProgress < 1.0 && !this.isWaitingForFirstServe()) {
       this.doughShapeProgress = Math.min(1.0, this.doughShapeProgress + dt * this.save.upgrades.clockwork_press * 0.16);
     }
 
@@ -1321,7 +1379,7 @@ export class GameController {
   }
 
   public isHandsOnTutorialActive(): boolean {
-    return !this.save.onboardingDone || (this.save.onboardingVersion || 0) < 5;
+    return !this.save.onboardingDone || (this.save.onboardingVersion || 0) < 6;
   }
 
   public restartHandsOnTutorial(): void {
@@ -1334,7 +1392,7 @@ export class GameController {
 
   public completeOnboarding(): void {
     this.save.onboardingDone = true;
-    this.save.onboardingVersion = 5;
+    this.save.onboardingVersion = 6;
     this.requestSave(true);
     this.cb.onStateChanged();
   }
