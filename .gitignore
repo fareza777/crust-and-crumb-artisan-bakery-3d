@@ -16,6 +16,7 @@ android/local.properties
 tools/assets/raw_*.png
 tools/blender/*.blend1
 tools/blender/qa_renders/
+marketing/remotion/build/
 
 # OS & Editor
 .DS_Store
