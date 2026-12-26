@@ -238,6 +238,7 @@ export class BakeryScene {
   private vanDepartTimer = 0;
   private mixerSpeed = 0.4;
   private rushActive = false;
+  private ovenSweetReady = false;
   private currentTheme: ThemeMode = 'light';
   private currentBranch: BranchDef | null = null;
 
@@ -266,8 +267,8 @@ export class BakeryScene {
       stencil: false,
       powerPreference: 'high-performance',
     });
-    // On 720p phones (360 CSS px, DPR 2.0), render near native resolution (1.85 -> 666x1480) for razor-sharp edges!
-    const dprCap = this.isMobile ? (window.innerWidth <= 400 ? 1.85 : 1.5) : 2.0;
+    // Crisp 4x hardware MSAA + 1.5 DPR (540x1200 on 720p Redmi 17) = ZERO jaggies at ~50 FPS!
+    const dprCap = this.isMobile ? 1.5 : 2.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1430,6 +1431,10 @@ export class BakeryScene {
     this.rushActive = active;
   }
 
+  public setOvenSweetGlow(ready: boolean): void {
+    this.ovenSweetReady = ready;
+  }
+
   public setVanPresent(present: boolean): void {
     this.vanPresent = present;
     if (this.vanDepartTimer <= 0) {
@@ -1857,20 +1862,21 @@ export class BakeryScene {
       this.bakerLameGroup.visible = false;
     }
 
-    // 3. Breathing brick-oven hearth ember light & selective glow halo
-    const hearthPulse = 1.0 + Math.sin(this.elapsed * 5.2) * 0.10 + Math.sin(this.elapsed * 11.7) * 0.05;
-    const baseHearth = this.currentTheme === 'dark' ? 4.8 : 2.8;
-    this.hearthLight.intensity = baseHearth * hearthPulse * (this.rushActive ? 1.25 : 1.0);
+    // 3. Breathing brick-oven hearth ember light & radiant gold pull-now cue!
+    const hearthPulse = 1.0 + Math.sin(this.elapsed * (this.ovenSweetReady ? 9.5 : 5.2)) * (this.ovenSweetReady ? 0.18 : 0.10);
+    const baseHearth = this.currentTheme === 'dark' ? 4.8 : 2.9;
+    this.hearthLight.color.set(this.ovenSweetReady ? '#FFD24C' : '#FF7A26');
+    this.hearthLight.intensity = baseHearth * hearthPulse * (this.ovenSweetReady ? 1.38 : this.rushActive ? 1.25 : 1.0);
     if (
       this.emberBedMesh &&
       (this.emberBedMesh.material instanceof THREE.MeshStandardMaterial ||
         this.emberBedMesh.material instanceof THREE.MeshLambertMaterial)
     ) {
-      this.emberBedMesh.material.emissiveIntensity = 2.4 * hearthPulse;
+      this.emberBedMesh.material.emissiveIntensity = (this.ovenSweetReady ? 3.2 : 2.4) * hearthPulse;
     }
     if (this.ovenGlowHalo) {
-      const s = (this.rushActive ? 1.15 : 1.0) * (0.94 + hearthPulse * 0.08);
-      this.ovenGlowHalo.scale.set(1.25 * s, 0.78 * s, 1);
+      const s = (this.ovenSweetReady ? 1.24 : this.rushActive ? 1.15 : 1.0) * (0.94 + hearthPulse * 0.08);
+      this.ovenGlowHalo.scale.set(1.28 * s, 0.80 * s, 1);
     }
     if (this.heatShimmerUniforms) {
       this.heatShimmerUniforms.uTime.value = this.elapsed;

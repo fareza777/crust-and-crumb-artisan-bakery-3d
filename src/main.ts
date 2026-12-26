@@ -53,6 +53,20 @@ async function bootstrap(): Promise<void> {
     },
     onOrderDispatched: (recipeId, isVan, vanDeparting) => {
       scene?.triggerOrderBoxWrap(recipeId, isVan, vanDeparting);
+      // Completing the first live served loaf finishes the hands-on 4-step tutorial cleanly!
+      if (game.isHandsOnTutorialActive()) {
+        game.completeOnboarding();
+        hud?.showCallout({
+          id: Date.now(),
+          text: 'FIRST LOAF SERVED!',
+          subtext: 'Pro Bakery Stations Unlocked',
+          tone: 'perfect',
+          anchor: 'top',
+        });
+        if (!game.save.removeAdsPurchased) {
+          void adMobService.showSafeBanner();
+        }
+      }
     },
     onBranchChanged: (branch) => {
       scene?.applyBranchSkin(branch);
@@ -164,10 +178,10 @@ async function bootstrap(): Promise<void> {
   scene.setPaused(false);
   scene.renderFrame(0.016);
 
-  // 3. Show crystal-clear 6-Step Interactive Spotlight Onboarding banner-free on first launch,
-  //    otherwise show safe-area AdMob Banner & Offline Earnings cleanly!
-  if (!game.save.onboardingDone || (game.save.onboardingVersion || 0) < 4) {
-    hud.showOnboardingIfNeeded();
+  // 3. Hands-on 4-Step Interactive First Bake launches seamlessly with ZERO blocking popup & banner-free!
+  if (game.isHandsOnTutorialActive()) {
+    void adMobService.hideBanner();
+    hud.renderHud();
   } else {
     if (!game.save.removeAdsPurchased) {
       void adMobService.showSafeBanner();
@@ -187,10 +201,15 @@ async function bootstrap(): Promise<void> {
     lastTs = now;
 
     game.update(dt);
+    const activeDecks = game.getActiveDeckCount();
+    const anySweet = game.ovenDecks
+      .slice(0, activeDecks)
+      .some((d) => d.state === 'baking' && d.progress >= d.sweetStart && d.progress <= d.sweetEnd);
     scene.syncCounterDough(game.save.activeRecipeId, game.doughShapeProgress, true);
     scene.syncOvenDecks(game.ovenDecks);
     scene.syncCafeBarState(game.save.activeDrinkId, game.drinkBrewing, Boolean(game.readyDrinkId));
     scene.setRushMode(game.rushSecondsLeft > 0);
+    scene.setOvenSweetGlow(anySweet);
     scene.setVanPresent(game.hasVanOrder());
     scene.renderFrame(dt);
 

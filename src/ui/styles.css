@@ -1793,3 +1793,215 @@ html[data-theme='dark'] .counter-action-strip {
   padding: 4px 11px;
   font-size: 11px;
 }
+
+/* ==================== HANDS-ON PLAYABLE 4-STEP TUTORIAL & LIVE WORKFLOW BAR ==================== */
+.tut-live-strip {
+  pointer-events: auto;
+  align-self: center;
+  width: min(352px, 95vw);
+  margin-top: 4px;
+  padding: 7px 10px;
+  border-radius: 14px;
+  background: rgba(58, 30, 12, 0.94);
+  border: 2px solid #F2C452;
+  box-shadow: 0 6px 16px rgba(24, 12, 5, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tut-live-strip.is-gold {
+  background: linear-gradient(180deg, #C77C1B, #8C4D0E);
+  border-color: #FFF09C;
+}
+
+.tut-live-strip.is-serve {
+  background: linear-gradient(180deg, #2D7A3A, #1D5427);
+  border-color: #B4F89A;
+}
+
+.tut-steps-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+
+.tut-step-chip {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: rgba(255, 240, 206, 0.56);
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 245, 220, 0.08);
+  white-space: nowrap;
+}
+
+.tut-step-chip.is-done {
+  color: #B8F59C;
+  background: rgba(86, 178, 72, 0.25);
+}
+
+.tut-step-chip.is-cur {
+  color: #3D1F08;
+  background: #FFE066;
+}
+
+.tut-arrow {
+  color: rgba(255, 230, 170, 0.45);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.tut-prompt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tut-prompt-text {
+  font-family: Georgia, serif;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #FFF9EB;
+  letter-spacing: 0.02em;
+}
+
+.tut-skip-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 232, 176, 0.45);
+  background: rgba(255, 245, 220, 0.12);
+  color: #FCE9BD;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Non-blocking animated swipe cue right over 3D marble dough during Step 1 */
+.live-dough-swipe {
+  position: fixed;
+  width: 96px;
+  height: 76px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Glowing golden focus halo directly on the real playable Oven Dial / Order Tray */
+.tut-focus-ring {
+  box-shadow: 0 0 0 3px #FFE474, 0 0 18px rgba(255, 212, 68, 0.95) !important;
+  border-radius: 16px;
+  animation: tutBounce 0.75s ease-in-out infinite alternate;
+}
+
+@keyframes tutBounce {
+  from { transform: scale(1.0); }
+  to   { transform: scale(1.07); }
+}
+
+/* Persistent sleek 1-line 4-step workflow bar during normal gameplay */
+.live-flow-bar {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(54, 29, 13, 0.80);
+  border: 1px solid rgba(226, 174, 68, 0.65);
+}
+
+.flow-chip {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: rgba(255, 238, 200, 0.52);
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.flow-chip.is-active {
+  color: #3A1D08;
+  background: #FFE066;
+}
+
+.flow-chip.is-serve {
+  color: #FFFDF5;
+  background: #3A9243;
+}
+
+.flow-sep {
+  color: rgba(255, 230, 170, 0.35);
+  font-size: 10px;
+}
+
+/* Pulsing Primary CTA States & Bright Emerald SERVE badge on Order Trays */
+.craft-btn-pri.cta-gold {
+  animation: ctaPop 0.65s ease-in-out infinite alternate;
+  box-shadow: 0 0 14px rgba(255, 208, 66, 0.85);
+}
+
+.craft-btn-pri.cta-serve {
+  animation: ctaPop 0.65s ease-in-out infinite alternate;
+  box-shadow: 0 0 14px rgba(98, 216, 108, 0.85);
+}
+
+@keyframes ctaPop {
+  from { transform: scale(1.0); }
+  to   { transform: scale(1.055); }
+}
+
+.order-ticket-cta.is-ready-serve {
+  background: linear-gradient(180deg, #43A047, #276E2C);
+  border-color: #C4F7B0;
+  color: #FFFFFF;
+}
+
+/* Crisp Stat Chip Badges (Replaces Wall-of-Text Modal Paragraphs!) */
+.craft-card.compact-card {
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+.stat-chips-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.stat-chip {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(114, 70, 34, 0.13);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.stat-chip.chip-coin {
+  background: rgba(217, 146, 36, 0.22);
+  color: #8A4A0B;
+}
+
+html[data-theme='dark'] .stat-chip.chip-coin {
+  color: #FFD97D;
+}
+
+.stat-chip.chip-green {
+  background: rgba(74, 156, 62, 0.20);
+  color: #2B6D26;
+}
+
+html[data-theme='dark'] .stat-chip.chip-green {
+  color: #9EE896;
+}

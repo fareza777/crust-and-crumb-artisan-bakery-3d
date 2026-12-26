@@ -160,9 +160,12 @@ export class HudController {
     el.className = `floating-callout tone-${c.tone}`;
     let x = window.innerWidth * 0.5;
     let y = window.innerHeight * 0.42;
-    if (screenPos) {
-      x = Math.max(115, Math.min(window.innerWidth - 115, screenPos.x));
+    if (screenPos && window.innerWidth > 420) {
+      x = Math.max(135, Math.min(window.innerWidth - 135, screenPos.x));
       y = Math.max(115, Math.min(window.innerHeight - 195, screenPos.y));
+    } else if (screenPos) {
+      x = window.innerWidth * 0.5;
+      y = Math.max(125, Math.min(window.innerHeight - 195, screenPos.y));
     } else if (c.anchor === 'top') {
       y = 216;
     }
@@ -303,48 +306,128 @@ export class HudController {
         : t(lang, 'brewDrink');
 
     // Smart primary action button on foreground bar using Tier-Specific Craft Verb!
+    const inTut = this.game.isHandsOnTutorialActive();
+    const isId = lang === 'id';
     let ctaLabel = gesture.ctaIdle;
     let ctaAction = 'shape';
+    let ctaTone: 'normal' | 'gold' | 'serve' | 'warn' = 'normal';
     const anyInSweet = this.game.ovenDecks
       .slice(0, activeDecks)
       .some((d) => d.state === 'baking' && d.progress >= d.sweetStart && d.progress <= d.sweetEnd);
     const anyBurned = this.game.ovenDecks.slice(0, activeDecks).some((d) => d.state === 'burned');
 
     if (anyInSweet) {
-      ctaLabel = 'Pull Golden!';
+      ctaLabel = isId ? 'Tarik Emas!' : 'Pull Golden!';
       ctaAction = 'pull';
+      ctaTone = 'gold';
     } else if (anyBurned) {
-      ctaLabel = 'Clear Oven';
+      ctaLabel = isId ? 'Bersihkan' : 'Clear Oven';
       ctaAction = 'pull';
+      ctaTone = 'warn';
     } else if (this.game.doughShapeProgress >= 0.95 && this.game.findFirstEmptyDeck() !== -1) {
-      ctaLabel = 'Slide In Oven';
+      ctaLabel = isId ? 'Masuk Oven' : 'Slide In Oven';
       ctaAction = 'slide';
-    } else if (this.game.showcase.length > 0 && this.game.orders.length > 0 && busyCount >= activeDecks) {
-      ctaLabel = 'Wrap & Serve';
+      ctaTone = 'gold';
+    } else if (this.game.showcase.length > 0 && this.game.orders.length > 0) {
+      ctaLabel = isId ? 'Bungkus!' : 'Wrap & Serve';
       ctaAction = 'serve';
+      ctaTone = 'serve';
     } else {
       ctaLabel = this.game.doughShapeProgress > 0.05 ? gesture.ctaActive : gesture.ctaIdle;
       ctaAction = 'shape';
+      ctaTone = inTut ? 'gold' : 'normal';
     }
 
-    const showCoach =
-      s.onboardingDone &&
-      !this.activeModal &&
-      s.stats.totalBaked === 0 &&
-      busyCount === 0 &&
-      this.game.doughShapeProgress < 0.95;
+    // Current live 4-step bakery flow state (1=Shape, 2=Bake, 3=Pull Gold, 4=Serve)
+    const activeStep: 1 | 2 | 3 | 4 =
+      this.game.showcase.length > 0 && this.game.orders.length > 0
+        ? 4
+        : anyInSweet || busyCount > 0
+          ? 3
+          : this.game.doughShapeProgress >= 0.95
+            ? 2
+            : 1;
+
+    // Hide AdMob banner slot cleanly during hands-on first bake
+    const bannerSlot = document.getElementById('ad-banner-slot');
+    if (bannerSlot) bannerSlot.style.display = inTut ? 'none' : '';
+
+    // Hands-On Live 4-Step Visual Coach Strip (ZERO walls of text, touches pass straight through!)
+    const stepLabels = isId ? ['Bentuk', 'Oven', 'Tarik', 'Sajikan'] : ['Shape', 'Bake', 'Pull Gold', 'Serve'];
+    const tutPrompt =
+      activeStep === 1
+        ? isId
+          ? 'USAP ADONAN DI MARMER ↗'
+          : 'SWIPE DOUGH ON MARBLE ↗'
+        : activeStep === 2
+          ? isId
+            ? 'KETUK "MASUK OVEN" 🔥'
+            : 'TAP "SLIDE IN OVEN" 🔥'
+          : activeStep === 3
+            ? anyInSweet
+              ? isId
+                ? 'KETUK "TARIK EMAS!" SEKARANG ✨'
+                : 'TAP "PULL GOLDEN!" NOW ✨'
+              : isId
+                ? 'MEMANGGANG... TUNGGU ZONA EMAS ⏱'
+                : 'BAKING... WAIT FOR GOLD ZONE ⏱'
+            : isId
+              ? 'KETUK TIKET PESANAN DI ATAS 🎁'
+              : 'TAP ORDER TRAY TO SERVE 🎁';
+
+    const tutBannerHtml = inTut
+      ? `
+        <div class="tut-live-strip ${activeStep === 3 && anyInSweet ? 'is-gold' : activeStep === 4 ? 'is-serve' : ''}">
+          <div class="tut-steps-row">
+            ${stepLabels
+              .map(
+                (lbl, idx) =>
+                  `<span class="tut-step-chip ${idx + 1 < activeStep ? 'is-done' : idx + 1 === activeStep ? 'is-cur' : ''}">${
+                    idx + 1 < activeStep ? '✓' : idx + 1
+                  } ${lbl}</span>`
+              )
+              .join('<span class="tut-arrow">›</span>')}
+          </div>
+          <div class="tut-prompt-row">
+            <span class="tut-prompt-text">${tutPrompt}</span>
+            <button class="tut-skip-btn" data-tut-skip="1">${isId ? 'Lewati' : 'Skip'}</button>
+          </div>
+        </div>
+      `
+      : '';
+
+    // Persistent ultra-slim 4-step workflow bar during normal gameplay so players ALWAYS know the next step!
+    const liveFlowBarHtml = !inTut
+      ? `
+        <div class="live-flow-bar">
+          ${stepLabels
+            .map(
+              (lbl, idx) =>
+                `<span class="flow-chip ${idx + 1 === activeStep ? (activeStep === 4 ? 'is-serve' : 'is-active') : ''}">${idx + 1}. ${lbl}</span>`
+            )
+            .join('<span class="flow-sep">›</span>')}
+        </div>
+      `
+      : '';
+
+    const doughAnchor = this.getWorldAnchors?.().dough;
+    const liveSwipeCueHtml =
+      inTut && activeStep === 1 && !this.activeModal
+        ? `<div class="live-dough-swipe" style="left:${Math.round(doughAnchor ? doughAnchor.x : window.innerWidth * 0.42)}px;top:${Math.round(doughAnchor ? doughAnchor.y + 12 : window.innerHeight * 0.60)}px" aria-hidden="true"><span class="onb-swipe-trail"></span><span class="onb-swipe-dot"></span></div>`
+        : '';
 
     const ordersHtml = this.game.orders
-      .map((o) => {
+      .map((o, oIdx) => {
         const r = RECIPE_MAP[o.recipeId] || RECIPES[0];
         const canServe = this.game.showcase.length > 0;
         const exactMatch = this.game.showcase.some((it) => it.recipeId === o.recipeId);
+        const tutHighlight = inTut && activeStep === 4 && oIdx === 0;
         return `
-          <button class="order-ticket ${o.isVanOrder ? 'van-ticket' : ''} ${canServe && exactMatch ? 'ready-pulse' : ''} ${!canServe ? 'disabled-ticket' : ''}" data-order-id="${o.id}">
+          <button class="order-ticket ${o.isVanOrder ? 'van-ticket' : ''} ${canServe && exactMatch ? 'ready-pulse' : ''} ${tutHighlight ? 'tut-focus-ring' : ''} ${!canServe ? 'disabled-ticket' : ''}" data-order-id="${o.id}">
             <span class="order-ticket-tag">${o.isHamper ? '3-IN-1 HAMPER' : o.isVanOrder ? 'EXPRESS VAN' : 'ORDER TRAY'}</span>
             <img class="order-pastry-img" src="./assets/icons/pastries/${r.id}.png" alt="${r.name}" />
             <span class="order-ticket-qty">${o.delivered}/${o.quantity} · +${formatCoins(o.rewardBonus)}</span>
-            <span class="order-ticket-cta">${canServe ? 'Wrap Box' : 'Bake'}</span>
+            <span class="order-ticket-cta ${canServe ? 'is-ready-serve' : ''}">${canServe ? (isId ? 'SAJIKAN!' : 'SERVE!') : isId ? 'Panggang' : 'Bake'}</span>
           </button>
         `;
       })
@@ -412,7 +495,9 @@ export class HudController {
 
         <div class="hud-quick-row">
           <div class="orders-top-rail">${ordersHtml}</div>
-          <div class="quick-stamps">
+          ${
+            !inTut
+              ? `<div class="quick-stamps">
             <button class="stamp-btn" data-open="daily" title="${t(lang, 'dailyRewards')}">
               <img src="./assets/icons/ui/daily_gift.png" alt="Daily Rewards" />
               ${dailyReady ? `<span class="stamp-badge">!</span>` : ''}
@@ -430,14 +515,19 @@ export class HudController {
               <img src="./assets/icons/ui/settings.png" alt="Settings" />
               ${achUnclaimed > 0 ? `<span class="stamp-badge">${achUnclaimed}</span>` : ''}
             </button>
-          </div>
+          </div>`
+              : ''
+          }
         </div>
+        ${tutBannerHtml}
         ${rushBannerHtml}
       </div>
 
       <div class="hud-mid-stage">
         <div class="left-station-rail">
-          <button class="side-craft-pill ${readyProof ? 'is-ready' : ''}" data-action="proof-dough" title="Warm Proofing Cabinet">
+          ${
+            !inTut
+              ? `<button class="side-craft-pill ${readyProof ? 'is-ready' : ''}" data-action="proof-dough" title="Warm Proofing Cabinet">
             <img src="./assets/icons/ui/recipes.png" alt="Proofer" />
             <span>${proofLabel}</span>
           </button>
@@ -448,16 +538,20 @@ export class HudController {
           <button class="side-craft-pill" data-open="cafe" title="${t(lang, 'cafe')}">
             <img src="./assets/icons/ui/cafe_bar.png" alt="Cafe Menu" />
             <span>12 ${t(lang, 'cafe')}</span>
-          </button>
+          </button>`
+              : ''
+          }
         </div>
 
         <div class="oven-dial-column">
-          <button class="oven-dial-widget" id="hud-oven-dial" data-action="pull-oven" title="Tap in Golden-Crust Sweet Spot">
+          <button class="oven-dial-widget ${inTut && activeStep === 3 ? 'tut-focus-ring' : ''}" id="hud-oven-dial" data-action="pull-oven" title="Tap in Golden-Crust Sweet Spot">
             <img class="oven-dial-needle" id="hud-oven-needle" src="./assets/ui/oven_timer_needle.png" alt="Oven Timer Needle" />
             <span class="oven-dial-status" id="hud-oven-status">${t(lang, 'ovenReady')}</span>
           </button>
-          <div class="oven-decks-strip">${deckChipsHtml}</div>
-          <button class="side-craft-pill ${tempMatched ? 'is-ideal' : ''}" data-action="toggle-temp" title="Match Recipe Ideal Bake Temperature (+20%)">
+          ${!inTut ? `<div class="oven-decks-strip">${deckChipsHtml}</div>` : ''}
+          ${
+            !inTut
+              ? `<button class="side-craft-pill ${tempMatched ? 'is-ideal' : ''}" data-action="toggle-temp" title="Match Recipe Ideal Bake Temperature (+20%)">
             <img src="./assets/icons/ui/temp_dial.png" alt="Temp" />
             <span>${s.ovenTempMode === 'crisp_240' ? t(lang, 'crispTemp') : t(lang, 'gentleTemp')}</span>
           </button>
@@ -470,14 +564,17 @@ export class HudController {
             <div class="rush-mini-track">
               <div class="rush-mini-fill" id="hud-rush-fill" style="width:${Math.round(this.game.rushMeter)}%"></div>
             </div>
-          </div>
+          </div>`
+              : ''
+          }
         </div>
       </div>
 
       <div class="hud-bottom-cluster">
-        ${featuredMenuHtml}
+        ${!inTut ? featuredMenuHtml : ''}
+        ${liveFlowBarHtml}
         <div class="counter-action-strip">
-          <button class="active-recipe-pill" data-open="recipes">
+          <button class="active-recipe-pill" ${inTut ? 'disabled' : 'data-open="recipes"'}>
             <img src="./assets/icons/pastries/${activeRecipe.id}.png" alt="${activeRecipe.name}" />
             <div class="active-recipe-meta">
               <span class="active-recipe-name">${activeRecipe.name}</span>
@@ -489,10 +586,12 @@ export class HudController {
               </div>
             </div>
           </button>
-          <button class="craft-btn-pri" data-cta="${ctaAction}">${ctaLabel}</button>
+          <button class="craft-btn-pri cta-${ctaTone}" data-cta="${ctaAction}">${ctaLabel}</button>
         </div>
 
-        <nav class="bottom-wood-dock" aria-label="Bakery Stations Navigation">
+        ${
+          !inTut
+            ? `<nav class="bottom-wood-dock" aria-label="Bakery Stations Navigation">
           <button class="dock-item" data-open="recipes">
             <img src="./assets/icons/ui/recipes.png" alt="Recipes" />
             <span>${t(lang, 'recipes')}</span>
@@ -514,9 +613,11 @@ export class HudController {
             <img src="./assets/icons/ui/vip_remove_ads.png" alt="VIP Shop" />
             <span>${s.removeAdsPurchased ? t(lang, 'vip') : t(lang, 'noAds')}</span>
           </button>
-        </nav>
+        </nav>`
+            : ''
+        }
       </div>
-      ${showCoach ? `<div class="gesture-coach">${gesture.shortPrompt} on Marble Slab!</div>` : ''}
+      ${liveSwipeCueHtml}
     `;
 
     // Cache live gauge DOM handles
@@ -600,6 +701,15 @@ export class HudController {
         asmrAudio.unlock();
         this.game.dispatchOrder(el.dataset.orderId);
       });
+    });
+
+    this.hudRoot.querySelector('[data-tut-skip]')?.addEventListener('click', () => {
+      asmrAudio.unlock();
+      asmrAudio.playUiWoodTap();
+      this.game.completeOnboarding();
+      if (!this.game.save.removeAdsPurchased) {
+        void adMobService.showSafeBanner();
+      }
     });
 
     this.hudRoot.querySelector<HTMLElement>('[data-cta]')?.addEventListener('click', (e) => {
@@ -727,23 +837,26 @@ export class HudController {
         const reqBranch = BRANCHES[r.branchReq];
 
         return `
-          <div class="craft-card ${active ? 'highlighted' : ''}">
+          <div class="craft-card compact-card ${active ? 'highlighted' : ''}">
             <div class="craft-card-top">
               <img class="craft-card-icon" src="./assets/icons/pastries/${r.id}.png" alt="${r.name}" ${unlocked ? `data-inspect-3d="${r.id}" style="cursor:pointer"` : ''} />
               <div class="craft-card-info">
                 <span class="craft-card-title">${r.name}</span>
-                <span class="craft-card-sub">Base ${formatCoins(r.basePrice)} Coins · ${r.bakeSeconds.toFixed(1)}s Bake</span>
-                <span class="stars-row" title="3★ Shimmer · 5★ +25% Permanent Bonus">${starStr} · <small style="font-weight:700;color:var(--ink-secondary)">${perkBadge}</small></span>
+                <div class="stat-chips-row">
+                  <span class="stat-chip chip-coin">+${formatCoins(r.basePrice)}</span>
+                  <span class="stat-chip">${r.bakeSeconds.toFixed(1)}s</span>
+                  <span class="stat-chip">${perkBadge}</span>
+                </div>
+                <span class="stars-row" title="3★ Shimmer · 5★ +25% Permanent Bonus">${starStr}</span>
               </div>
             </div>
-            <p class="justified-copy" style="margin:0">${r.lore}</p>
             <div class="craft-card-actions">
               <div style="display:flex;gap:6px">
                 ${
                   unlocked
                     ? `<button class="craft-btn-sec" data-pin-menu="${r.id}">${onMenu ? 'Menu ✓' : '+ Menu'}</button>
                        <button class="craft-btn-sec" data-inspect-3d="${r.id}">${t(lang, 'inspect3d')}</button>`
-                    : `<span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">Today’s Menu: ${s.featuredMenuIds.length}/3</span>`
+                    : `<span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">Menu: ${s.featuredMenuIds.length}/3</span>`
                 }
               </div>
               ${
@@ -752,7 +865,7 @@ export class HudController {
                   : unlocked
                     ? `<button class="craft-btn-pri" data-select-recipe="${r.id}">Bake</button>`
                     : !branchOk
-                      ? `<button class="craft-btn-sec" disabled>Needs ${reqBranch.name}</button>`
+                      ? `<button class="craft-btn-sec" disabled>${reqBranch.name}</button>`
                       : `<button class="craft-btn-pri" data-select-recipe="${r.id}" ${s.coins < r.unlockCost ? 'disabled' : ''}>Unlock · ${formatCoins(r.unlockCost)}</button>`
               }
             </div>
@@ -770,22 +883,24 @@ export class HudController {
       const owned = s.unlockedDrinks.includes(d.id);
       const active = s.activeDrinkId === d.id;
       return `
-        <div class="craft-card ${active ? 'highlighted' : ''}">
+        <div class="craft-card compact-card ${active ? 'highlighted' : ''}">
           <div class="craft-card-top">
             <img class="craft-card-icon" src="./assets/icons/drinks/${d.id}.png" alt="${d.name}" />
             <div class="craft-card-info">
               <span class="craft-card-title">${d.name}</span>
-              <span class="craft-card-sub">100% Halal · +50% Café Pairing · ${d.brewSeconds.toFixed(1)}s Brew</span>
+              <div class="stat-chips-row">
+                <span class="stat-chip chip-green">100% Halal</span>
+                <span class="stat-chip chip-coin">+50% Order</span>
+                <span class="stat-chip">${d.brewSeconds.toFixed(1)}s</span>
+              </div>
             </div>
           </div>
-          <p class="justified-copy" style="margin:0">${d.lore}</p>
-          <div class="craft-card-actions">
-            <span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">Pairs with any Pastry Order</span>
+          <div class="craft-card-actions" style="justify-content:flex-end">
             ${
               active
                 ? `<button class="craft-btn-pri" data-brew-and-close="1">Brew Now</button>`
                 : owned
-                  ? `<button class="craft-btn-pri" data-select-drink="${d.id}">Select Drink</button>`
+                  ? `<button class="craft-btn-pri" data-select-drink="${d.id}">Select</button>`
                   : `<button class="craft-btn-pri" data-select-drink="${d.id}" ${s.coins < d.unlockCost ? 'disabled' : ''}>Unlock · ${formatCoins(d.unlockCost)}</button>`
             }
           </div>
@@ -814,22 +929,21 @@ export class HudController {
         const owned = s.unlockedDecor.includes(item.id);
         const equipped = s.decor[item.category] === item.id;
         return `
-          <div class="craft-card ${equipped ? 'highlighted' : ''}">
+          <div class="craft-card compact-card ${equipped ? 'highlighted' : ''}">
             <div class="craft-card-top">
               <div class="decor-swatch" style="background:${item.secondaryHex ? `linear-gradient(135deg, ${item.previewHex} 50%, ${item.secondaryHex} 50%)` : item.previewHex}"></div>
               <div class="craft-card-info">
                 <span class="craft-card-title">${item.name}</span>
-                <span class="craft-card-sub">${owned ? 'Owned · Instant 3D Swap' : `Deterministic Unlock · ${item.starCost} Mastery Stars`}</span>
+                <div class="stat-chips-row">
+                  <span class="stat-chip">${owned ? 'Owned · Instant 3D' : `${item.starCost}★ Deterministic`}</span>
+                </div>
               </div>
-            </div>
-            <p class="justified-copy" style="margin:0">${item.description}</p>
-            <div class="craft-card-actions" style="justify-content:flex-end">
               ${
                 equipped
                   ? `<button class="craft-btn-sec" disabled>Equipped ✓</button>`
                   : owned
-                    ? `<button class="craft-btn-pri" data-select-decor="${item.id}">Apply Style</button>`
-                    : `<button class="craft-btn-pri" data-select-decor="${item.id}" ${s.stars < item.starCost ? 'disabled' : ''}>Unlock · ${item.starCost}★</button>`
+                    ? `<button class="craft-btn-pri" data-select-decor="${item.id}">Apply</button>`
+                    : `<button class="craft-btn-pri" data-select-decor="${item.id}" ${s.stars < item.starCost ? 'disabled' : ''}>${item.starCost}★</button>`
               }
             </div>
           </div>
@@ -920,25 +1034,27 @@ export class HudController {
       const maxed = lvl >= u.maxLevel;
       const cost = this.game.getUpgradeCost(u.id);
       return `
-        <div class="craft-card">
+        <div class="craft-card compact-card">
           <div class="craft-card-top">
             <img class="craft-card-icon" src="${u.icon}" alt="${u.name}" />
             <div class="craft-card-info">
-              <span class="craft-card-title">${u.name} (Lv.${lvl}/${u.maxLevel})</span>
-              <span class="craft-card-sub">${u.effectLabel(lvl)}</span>
+              <span class="craft-card-title">${u.name}</span>
+              <div class="stat-chips-row">
+                <span class="stat-chip chip-coin">Lv.${lvl}/${u.maxLevel}</span>
+                <span class="stat-chip chip-green">${u.effectLabel(lvl)}</span>
+              </div>
             </div>
           </div>
-          <p class="justified-copy" style="margin:0">${u.lore}</p>
           <div class="craft-card-actions">
             ${
               u.id === 'stone_oven' && !maxed
-                ? `<button class="craft-btn-sec" data-reward-action="free-oven-upgrade">Free Express (Ad)</button>`
+                ? `<button class="craft-btn-sec" data-reward-action="free-oven-upgrade">Free +1 (Ad)</button>`
                 : `<span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">${u.shortDesc}</span>`
             }
             ${
               maxed
-                ? `<button class="craft-btn-sec" disabled>Master Level</button>`
-                : `<button class="craft-btn-pri" data-buy-upgrade="${u.id}" ${s.coins < cost ? 'disabled' : ''}>Upgrade · ${formatCoins(cost)}</button>`
+                ? `<button class="craft-btn-sec" disabled>MAX</button>`
+                : `<button class="craft-btn-pri" data-buy-upgrade="${u.id}" ${s.coins < cost ? 'disabled' : ''}>${formatCoins(cost)}</button>`
             }
           </div>
         </div>
@@ -956,24 +1072,26 @@ export class HudController {
       const spec = RECIPE_MAP[b.specialtyRecipeId];
       const canUnlock = s.coins >= b.unlockCoins && mastered >= b.unlockMastered;
       return `
-        <div class="craft-card ${active ? 'highlighted' : ''}">
+        <div class="craft-card compact-card ${active ? 'highlighted' : ''}">
           <div class="craft-card-top">
             <img class="craft-card-icon" src="./assets/icons/pastries/${b.specialtyRecipeId}.png" alt="${b.name}" />
             <div class="craft-card-info">
               <span class="craft-card-title">${b.name}</span>
-              <span class="craft-card-sub">${b.prestigeMultiplier}x Prestige · Specialty: ${spec?.name || ''}</span>
+              <div class="stat-chips-row">
+                <span class="stat-chip chip-coin">${b.prestigeMultiplier}x Coins</span>
+                <span class="stat-chip">${spec?.name || b.subtitle}</span>
+              </div>
             </div>
           </div>
-          <p class="justified-copy" style="margin:0">${b.lore}</p>
           <div class="craft-card-actions">
             <span style="font-size:11px;font-weight:700;color:var(--ink-secondary)">${
-              owned ? b.subtitle : `Requires ${b.unlockMastered} Mastered Recipes (${mastered}/${b.unlockMastered})`
+              owned ? b.subtitle : `Mastered ${mastered}/${b.unlockMastered}`
             }</span>
             ${
               active
-                ? `<button class="craft-btn-sec" disabled>Active Branch</button>`
+                ? `<button class="craft-btn-sec" disabled>Active</button>`
                 : owned
-                  ? `<button class="craft-btn-pri" data-switch-branch="${b.index}">Visit Branch</button>`
+                  ? `<button class="craft-btn-pri" data-switch-branch="${b.index}">Visit</button>`
                   : `<button class="craft-btn-pri" data-switch-branch="${b.index}" ${!canUnlock ? 'disabled' : ''}>Open · ${formatCoins(b.unlockCoins)}</button>`
             }
           </div>
@@ -1044,9 +1162,11 @@ export class HudController {
             <span class="craft-card-sub">One-Time Non-Consumable · ${REMOVE_ADS_PRICE_LABEL}</span>
           </div>
         </div>
-        <p class="justified-copy" style="margin:0">
-          Permanently removes all bottom banner ads and natural-break interstitial ads across every bakery branch, while keeping optional rewarded boosts available whenever you choose. Supports automatic restoration on reinstall via Google Play Billing.
-        </p>
+        <div class="stat-chips-row">
+          <span class="stat-chip chip-green">No Banners</span>
+          <span class="stat-chip chip-green">No Interstitials</span>
+          <span class="stat-chip">Restore Anytime</span>
+        </div>
         <div class="craft-card-actions">
           <button class="craft-btn-sec" data-iap-action="restore">Restore Purchases</button>
           ${
@@ -1065,9 +1185,10 @@ export class HudController {
             <span class="craft-card-sub">Deterministic Rewards · Zero Gambling or Gacha</span>
           </div>
         </div>
-        <p class="justified-copy" style="margin:0">
-          Watch a brief optional rewarded video to trigger an immediate Morning Sun Rush multiplier or claim a complimentary Express Stone Oven Upgrade level.
-        </p>
+        <div class="stat-chips-row">
+          <span class="stat-chip chip-coin">Instant Morning Rush</span>
+          <span class="stat-chip chip-green">Free Oven Level +1</span>
+        </div>
         <div class="craft-card-actions">
           <button class="craft-btn-sec" data-reward-action="rush-boost">Morning Rush (Ad)</button>
           <button class="craft-btn-pri" data-reward-action="free-oven-upgrade">Free Oven Lv+1 (Ad)</button>
@@ -1097,9 +1218,10 @@ export class HudController {
     }).join('');
 
     const body = `
-      <p class="justified-copy" style="margin:0">
-        Return each morning to collect guaranteed halal pantry grants, mastery stars, and Morning Sun Rush tokens across a seven-day artisan bakery cycle.
-      </p>
+      <div class="stat-chips-row" style="justify-content:center">
+        <span class="stat-chip chip-coin">Guaranteed Coins &amp; Stars</span>
+        <span class="stat-chip chip-green">Zero Gacha · 7-Day Cycle</span>
+      </div>
       <div class="daily-grid">${cells}</div>
       <div class="craft-card-actions" style="justify-content:center;margin-top:4px">
         ${
@@ -1241,7 +1363,7 @@ export class HudController {
         <img src="./assets/brand/app_icon_master.png" alt="Crust & Crumb" style="width:66px;height:66px;border-radius:16px;border:2px solid #D9A441" />
         <div>
           <div class="craft-card-title" style="font-size:16px">Crust &amp; Crumb: Artisan Bakery 3D</div>
-          <div class="craft-card-sub">Version 2.2.0 · Crafted by F7 Developer</div>
+          <div class="craft-card-sub">Version 2.3.0 · Crafted by F7 Developer</div>
         </div>
       </div>
       <p class="justified-copy" style="margin:0">
@@ -1719,8 +1841,9 @@ export class HudController {
     });
 
     root.querySelector('[data-replay-onboarding]')?.addEventListener('click', () => {
-      this.onboardingStep = 0;
-      this.openModal('onboarding');
+      this.closeModal();
+      void adMobService.hideBanner();
+      this.game.restartHandsOnTutorial();
     });
 
     // Interactive 6-Step Spotlight Onboarding

@@ -856,8 +856,9 @@ export class GameController {
         dirty = true;
       }
 
-      if (this.rushSecondsLeft > 0 && deck.progress > deck.sweetEnd - 0.03) {
-        deck.progress = deck.sweetEnd - 0.03;
+      const inTutorial = this.isHandsOnTutorialActive();
+      if ((this.rushSecondsLeft > 0 || inTutorial) && deck.progress > deck.sweetEnd - 0.04) {
+        deck.progress = deck.sweetEnd - 0.04;
       } else if (deck.progress >= 1.32) {
         deck.state = 'burned';
         deck.progress = 1.32;
@@ -1319,9 +1320,21 @@ export class GameController {
     this.cb.onStateChanged();
   }
 
+  public isHandsOnTutorialActive(): boolean {
+    return !this.save.onboardingDone || (this.save.onboardingVersion || 0) < 5;
+  }
+
+  public restartHandsOnTutorial(): void {
+    this.save.onboardingDone = false;
+    this.save.onboardingVersion = 0;
+    this.doughShapeProgress = 0;
+    this.requestSave(true);
+    this.cb.onStateChanged();
+  }
+
   public completeOnboarding(): void {
     this.save.onboardingDone = true;
-    this.save.onboardingVersion = 4;
+    this.save.onboardingVersion = 5;
     this.requestSave(true);
     this.cb.onStateChanged();
   }
